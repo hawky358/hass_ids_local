@@ -1,4 +1,499 @@
 #include "Arduino.h"
+#include <NTPClient.h> 
+#include <ESP8266WiFi.h>
+#include <ESP8266mDNS.h>
+#include <WiFiUdp.h>
+#include <ArduinoOTA.h>
+#include <SoftwareSerial.h>
+#include <PubSubClient.h> 
+#include <sys/time.h>
+#include <ArduinoJson.h>
+
+// --- CONFIGURATION ---
+const char* ssid     = "SSID";
+const char* password = "PASSWORD";
+const char* otaName  = "HYYPLan-0.1";
+
+// MQTT Broker Configuration Settings
+const char* mqtt_server   = "19200_HA_BROKER_IP"; 
+const int mqtt_port       = 1883;                 
+const char* mqtt_user     = "your_mqtt_username";
+const char* mqtt_password = "your_mqtt_password";
+
+// Target MQTT Publish Topics
+const char* topic_zone_state = "ids/alarm/zone_status";
+const char* topic_time_state = "ids/alarm/panel_time";
+
+WiFiClient espClient;           
+PubSubClient mqttClient(espClient); 
+
+// ====================================================================
+// 1. STRUCTS & ENUMS (Always Top Priority)
+// ====================================================================
+struct PanelDateTime {
+  int year;
+  int month;
+  int day;
+  int minute;
+  bool isValid;
+};
+
+enum PanelResponseType {
+  PANEL_RESP_INVALID_OR_CORRUPT,
+  PANEL_RESP_UNKNOWN_TYPE,
+  PANEL_RESP_PANEL_FOUND,         // 44 69 response
+  PANEL_RESP_STATUS_NORMAL,       // 44 4C 00 response
+  PANEL_RESP_STATUS_ALERT_EVENT,  // 44 4C with zone flags
+  PANEL_RESP_NO_EVENTS_PENDING,   // 4E 05 response
+  PANEL_RESP_TIME_DATA_RECEIVED,  // 44 64 response
+  PANEL_RESP_ZONE_STATUS_RECEIVED,// 53 55 response (SU)
+  PANEL_RESP_PARTITION_STATUS_RECEIVED //
+};
+
+
+
+
+enum SystemState {
+  STATE_BOOT_DISCOVERY,   // Aggressively querying to find the panel motherboard
+  STATE_RUNNING_HEARTBEAT // Panel verified, running normal background cycles
+};
+
+// Global system state tracking variable (starts instantly in Discovery mode)
+SystemState currentSystemState = STATE_BOOT_DISCOVERY;
+
+
+// Increase speed of inquiries during boot discovery (e.g., every 250ms)
+unsigned long discoveryIntervalMs = 2500; 
+
+
+// ====================================================================
+// 2. GLOBAL VARIABLES & CONFIGURATION
+// ====================================================================
+
+const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
+const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
+
+// Global Sequence Tracking Variables
+byte globalHyypSequence = 0x00;     // Counter loops continuously from 0x00 to 0x0F
+bool sendDeviceReadyNext = false;   // Alternates between Data Link (false) and Device Ready (true)
+// Global Panel Tracking Variables
+byte globalPanelSequence = 0x00;    // Stores the last verified Sequence ID sent by the panel
+bool isPanelSynchronized = false;   // Flags if the panel's index matches our math loop rule
+
+bool waitingForPanelResponse = false; 
+
+// Global timing anchor variable to keep track of when we last polled the panel clock
+unsigned long lastPanelClockCheckTime = 0;
+const unsigned long panelClockCheckIntervalMs = 60000; // 60,000ms = Exactly 1 minute
+
+
+
+// State Flag: Has the ESP successfully fetched internet time at least once since boot?
+bool localClockHasFirstSync = false; 
+
+// Timing trackers for our background sync schedules
+unsigned long lastNtpAttemptTime = 0;
+unsigned long ntpIntervalMs = 60000; // Starts at 60 seconds (retry interval)
+
+// SoftwareSerial Instance
+// NOTE: Since your ESP is the master, we only need ONE SoftwareSerial instance 
+// configured to handle RX on fromPanelPin and TX on toPanelPin!
+SoftwareSerial panelBusSerial;
+
+// Non-blocking serial packet accumulator buffers
+byte rxBuffer[64];
+int rxIndex = 0;
+unsigned long lastByteReceivedTime = 0;
+const unsigned long packetTimeoutMs = 5; // 5ms silence marks the end of a transmission
+
+// Heartbeat interval timing variables
+unsigned long lastHeartbeatTime = 0;
+const unsigned long heartbeatIntervalMs = 1000; // Drive bus check every 1 second
+
+// --- NTP SERVER CONFIGURATION ---
+// Standard South African geographic pool server for fast, low-latency network sync
+const char* ntpServerName = "192.168.0.254"; 
+// South African Standard Time (SAST) is UTC+2. 
+// Math: 2 hours * 60 minutes * 60 seconds = 7200 seconds offset
+const long timeOffsetSeconds = 7200; 
+
+// Create the background network listeners required by the library
+WiFiUDP ntpUDP;
+NTPClient timeClient(ntpUDP, ntpServerName, timeOffsetSeconds);
+
+
+
+void setup() {
+    pinMode(fromPanelPin, INPUT);
+    pinMode(toPanelPin, OUTPUT);
+
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid, password);
+    while (WiFi.status() != WL_CONNECTED) { delay(500); }
+    timeClient.begin();
+    ArduinoOTA.setHostname(otaName);
+    ArduinoOTA.begin();
+
+    // Map your software serial instance as a complete bidirectional hardware pipe!
+    panelBusSerial.begin(19200, SWSERIAL_8N1, fromPanelPin, toPanelPin, false, 256);
+}
+
+void loop() {
+  ArduinoOTA.handle();
+  unsigned long now = millis();
+  manageBackgroundNtpSync();
+  // --- PHASE 1: RECEIVE LOGIC (ACCUMULATE FROM PANEL) ---
+  while (panelBusSerial.available() > 0) {
+    byte b = panelBusSerial.read();
+    
+    // Safety guard against array boundary overflows
+    if (rxIndex < 64) {
+      rxBuffer[rxIndex] = b;
+      rxIndex++;
+    }
+    lastByteReceivedTime = now;
+  }
+
+  // If we have collected data and the serial bus has gone silent for 5ms, fire the packet processor
+  if (rxIndex > 0 && (now - lastByteReceivedTime > packetTimeoutMs)) {
+    processCompletedPanelPacket(rxBuffer, rxIndex);
+    rxIndex = 0; // Wipe pointer index clear for next hardware frame capture
+  }
+
+  // --- PHASE 2: TRANSMIT LOGIC (STATE MULTIPLEXER) ---
+  
+  // ROUTINE A: If we are still trying to find the panel, query aggressively
+  if (currentSystemState == STATE_BOOT_DISCOVERY) {
+    if (now - lastHeartbeatTime >= discoveryIntervalMs) {
+      lastHeartbeatTime = now;
+      
+      byte txBuffer[16];
+      int payloadLen = prepareDeviceInquiry(txBuffer, globalHyypSequence);
+      int finalSize = finalizePacket(txBuffer, payloadLen);
+      
+      sendPacketToPanel(txBuffer, finalSize);
+      
+      // Keep the sequence counter rolling for discovery mapping
+      globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+    }
+  }
+  
+  // ROUTINE B: Once connected, execute the standard 1-second heartbeat loop
+ // ROUTINE B: Once connected, execute the interlocked query-response heartbeat loop
+  else if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
+    managePanelTimeSyncSchedule();
+    // Only attempt to transmit the next query if the 1-second interval has passed 
+    // AND we are not currently waiting for the panel to finish answering our previous question!
+    if (!waitingForPanelResponse && (now - lastHeartbeatTime >= heartbeatIntervalMs)) {
+      lastHeartbeatTime = now;
+      
+      byte txBuffer[16];
+      int payloadLen = 0;
+
+      // 1. Alternately assemble the correct outbound query frame structure
+      if (!sendDeviceReadyNext) {
+        payloadLen = prepareDataLinkInitiation(txBuffer, globalHyypSequence);
+        sendDeviceReadyNext = true; // Toggle flag so the next turn executes a DR check
+      } else {
+        payloadLen = prepareDeviceReadyInitiation(txBuffer, globalHyypSequence);
+        sendDeviceReadyNext = false; // Toggle flag so the next turn executes a DL check
+      }
+
+      // 2. Attach the mathematical Checksum and 0x64 EOF marker
+      int finalSize = finalizePacket(txBuffer, payloadLen);
+      
+      // 3. Fire the packet down the wire to the panel motherboard
+      sendPacketToPanel(txBuffer, finalSize);
+      
+      // 4. Set the lock flag! Routine B is now frozen until the panel answers back.
+      waitingForPanelResponse = true;
+    }
+  }
+      
+
+}
+  
+
+ 
+
+void processCompletedPanelPacket(const byte* buffer, int length) {
+  PanelResponseType responseType = decodePanelResponse(buffer, length);
+  
+  switch (responseType) {
+    case PANEL_RESP_PANEL_FOUND:
+      if (currentSystemState == STATE_BOOT_DISCOVERY) {
+        currentSystemState = STATE_RUNNING_HEARTBEAT; 
+        globalHyypSequence = 0x00; 
+        waitingForPanelResponse = false; // Ensure transmission engine is unlocked on boot
+      }
+      break;
+      
+    case PANEL_RESP_STATUS_NORMAL:
+    case PANEL_RESP_NO_EVENTS_PENDING:
+    case PANEL_RESP_STATUS_ALERT_EVENT:
+    case PANEL_RESP_TIME_DATA_RECEIVED:
+      if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
+        // 1. Extract the time variables from the panel packet
+        PanelDateTime currentPanelTime = parsePanelTimeResponse(buffer, length);
+        
+        // 2. Check the drift against the local system clock (No parameters required!)
+        int measuredDrift = checkClockDrift(currentPanelTime);
+        
+        // 3. If the clock is wrong, execute the sync function and break out early
+        if (measuredDrift > 1) {
+          executeHardwareTimeSync();
+          break; 
+        }
+      }
+    case PANEL_RESP_ZONE_STATUS_RECEIVED: {
+      // 1. Generate the JSON string from the zone data inside the buffer
+      String zoneJson = buildZoneStatusJson(buffer);
+      
+      // 2. Send the JSON payload out to your terminal client
+      if (client && client.connected()) {
+        client.println("\r\n--- New Zone Status Update (JSON) ---");
+        client.println(zoneJson + "\r\n");
+      }
+      
+      // 3. Unlock the transmission engine so the next cycle can run
+      waitingForPanelResponse = false; 
+      break;
+    }
+
+    case PANEL_RESP_PARTITION_STATUS_RECEIVED: {
+      // 1. Compile the partition states into a JSON string
+      String partJson = buildPartitionStatusJson(buffer);
+      
+      // 2. Output to terminal client
+      if (client && client.connected()) {
+        client.println("\r\n--- New Partition Status Update (JSON) ---");
+        client.println(partJson + "\r\n");
+      }
+      
+      // 3. Unlock transmission engine flag
+      waitingForPanelResponse = false; 
+      break;
+    }
+
+
+    
+    case PANEL_RESP_INVALID_OR_CORRUPT:
+      // If a corrupted line hits, do NOT increment the sequence index counter.
+      // Simply drop the lock flag so the ESP retries the same index step on the next cycle.
+      waitingForPanelResponse = false; 
+      break;
+      
+    default:
+      break;
+  }
+}
+
+
+
+PanelResponseType decodePanelResponse(const byte* incomingBuffer, int incomingLength) {
+  // 1. Structural Validation Guard
+  if (!isIncomingPacketValid(incomingBuffer, incomingLength)) {
+    return PANEL_RESP_INVALID_OR_CORRUPT;
+  }
+  
+  // 2. Extract the 2-character ASCII command header from its exact payload indices
+  byte headerChar1 = incomingBuffer[4];
+  byte headerChar2 = incomingBuffer[5];
+
+  // --- ROUTING MATRIX FOR LOCAL HYYP HOSTING ---
+
+  // Match 'D' 'i' (0x44, 0x69) -> Panel responded to our Boot Discovery Inquiry!
+  if (headerChar1 == 0x44 && headerChar2 == 0x69) {
+    return PANEL_RESP_PANEL_FOUND;
+  }
+
+  // Match 'D' 'L' (0x44, 0x4C) -> Panel responded to our Data Link Handshake
+  if (headerChar1 == 0x44 && headerChar2 == 0x4C) {
+    // Index 6 holds the system state byte. 
+    // 0x00 means quiet/normal. Any other value means a zone event/alert occurred!
+    byte systemState = incomingBuffer[6]; 
+    
+    if (systemState == 0x00) {
+      return PANEL_RESP_STATUS_NORMAL;
+    } else {
+      return PANEL_RESP_STATUS_ALERT_EVENT;
+    }
+  }
+
+  // Match 'N' (0x4E) -> Panel responded to our Device Ready Check with a keep-alive
+  // The second payload character for a null keep-alive notification profile is always 0x05
+  if (headerChar1 == 0x4E && headerChar2 == 0x05) {
+    return PANEL_RESP_NO_EVENTS_PENDING;
+  }
+
+  // Match 'D' 'd' (0x44, 0x64) -> Panel responded with its internal Date/Time values
+  if (headerChar1 == 0x44 && headerChar2 == 0x64) {
+    return PANEL_RESP_TIME_DATA_RECEIVED;
+  }
+  
+    // Match 'S' 'U' (0x53, 0x55) -> Status Update Macro Dump (Zones & Partitions)
+  if (headerChar1 == 0x53 && headerChar2 == 0x55) {
+    return PANEL_RESP_ZONE_STATUS_RECEIVED;
+  }
+
+  // Match 'S' 'N' (0x53, 0x4E) -> Partition Status (Armed & Alarm States)
+  if (headerChar1 == 0x53 && headerChar2 == 0x4E) {
+    return PANEL_RESP_PARTITION_STATUS_RECEIVED;
+  }
+
+
+  // Fallback if the packet structure is valid but uses an unhandled header
+  return PANEL_RESP_UNKNOWN_TYPE; 
+}
+
+
+
+
+/**
+ * 
+ * Packet builders, this is where I will build standard query packets before sending to the panel
+ * 
+ */
+
+
+
+ /**
+ * Assembles a Device Inquiry (44 69) discovery packet used to locate
+ * and identify an offline or booting IDS panel motherboard.
+ * 
+ * @param packetBuffer      The target array where the packet will be built.
+ * @param currentSequenceID The current running 0-15 index of the discovery loop.
+ * @return                  The total length of the generated frame before finalising.
+ */
+bool prepareDeviceInquiry(byte* packetBuffer, byte currentSequenceID) {
+  byte safeSequence = (byte)(currentSequenceID & 0x0F);
+
+  packetBuffer[0] = 0x53; // Start of Frame ('S')
+  packetBuffer[1] = 0x52; // Message Type ('R')
+  packetBuffer[2] = safeSequence; // The running index step
+  packetBuffer[3] = 0x02; // Data Length (2 payload bytes follow)
+  packetBuffer[4] = 0x44; // 'D'
+  packetBuffer[5] = 0x69; // 'i' (Device Inquiry Header)
+  finalisePacket(packetBuffer);
+  return true;
+}
+
+
+
+
+bool prepareDataLinkInitiation(byte* packetBuffer, byte currentSequenceID) {
+  // Ensure the sequence ID is strictly clamped between 0 and 15
+  byte safeSequence = (byte)(currentSequenceID & 0x0F);
+
+  packetBuffer[0] = 0x53; // Start of Frame ('S')
+  packetBuffer[1] = 0x52; // Message Type ('R')
+  packetBuffer[2] = safeSequence; // The running index
+  packetBuffer[3] = 0x02; // Data Length (2 payload bytes follow)
+  packetBuffer[4] = 0x44; // 'D'
+  packetBuffer[5] = 0x4C; // 'L'
+  finalisePacket(packetBuffer);
+  return true;
+
+}
+
+
+bool prepareDeviceReadyInitiation(byte* packetBuffer, byte currentSequenceID) {
+  // Ensure the sequence ID is strictly clamped between 0 and 15
+  byte safeSequence = (byte)(currentSequenceID & 0x0F);
+
+  packetBuffer[0] = 0x53; // Start of Frame ('S')
+  packetBuffer[1] = 0x52; // Message Type ('R')
+  packetBuffer[2] = safeSequence; // The running index step
+  packetBuffer[3] = 0x02; // Data Length (2 payload bytes follow)
+  packetBuffer[4] = 0x44; // 'D'
+  packetBuffer[5] = 0x52; // 'R' (Device Ready / Request Header)
+  finalisePacket(packetBuffer);
+  return true;
+}
+
+
+
+bool preparePinSubmission(byte* packetBuffer, byte currentSequenceID, const char* pin) {
+  // Ensure the sequence ID is strictly clamped between 0 and 15
+  byte safeSequence = (byte)(currentSequenceID & 0x0F);
+
+  // --- Header Assembly ---
+  packetBuffer[0] = 0x53; // Start of Frame ('S')
+  packetBuffer[1] = 0x52; // Message Type ('R')
+  packetBuffer[2] = safeSequence; // The running index
+  packetBuffer[3] = 0x08; // Data Length (8 payload bytes follow)
+  packetBuffer[4] = 0x44; // 'D'
+  packetBuffer[5] = 0x75; // 'u' (PIN command)
+  
+  // --- PIN Copy & Left Alignment Loop ---
+  int pinLen = strlen(pin);
+  int pinAsciiSum = 0;
+
+  for (int i = 0; i < 6; i++) {
+    if (i < pinLen) {
+      packetBuffer[6 + i] = pin[i];
+    } else {
+      packetBuffer[6 + i] = '0'; // Trailing zero padding ('0' = 0x30)
+    }
+    // Accumulate the raw ASCII byte values for the validation step
+    pinAsciiSum += packetBuffer[6 + i];
+  }
+  
+  finalisePacket(packetBuffer);
+  return true;
+}
+
+
+
+
+bool prepareAlarmCommand(byte* packetBuffer, byte currentSequenceID, int partitionNum, bool isArming, int profileNum, const char* rawPin) {
+  byte safeSequence = (byte)(currentSequenceID & 0x0F);
+
+  // --- Header Assembly ---
+  packetBuffer[0] = 0x53; // 'S'
+  packetBuffer[1] = 0x57; // 'W'
+  packetBuffer[2] = safeSequence; 
+  packetBuffer[3] = 0x0A; // Length 10
+  packetBuffer[4] = 0x41; // 'A'
+  packetBuffer[5] = 0x41; // 'A'
+  
+  // --- Dynamic PIN Scrambling Engine ---
+  // Create an internal 6-character buffer padded with '0'
+  char paddedPin[6] = {'0', '0', '0', '0', '0', '0'};
+  int rawLen = strlen(rawPin);
+  for (int i = 0; i < 6; i++) {
+    if (i < rawLen) paddedPin[i] = rawPin[i];
+  }
+
+  // Apply the verified IDS x64 permutation matrix
+  packetBuffer[6]  = paddedPin[4]; // Output 0 <- Input 4
+  packetBuffer[7]  = paddedPin[2]; // Output 1 <- Input 2
+  packetBuffer[8]  = paddedPin[1]; // Output 2 <- Input 1
+  packetBuffer[9]  = paddedPin[5]; // Output 3 <- Input 5
+  packetBuffer[10] = paddedPin[3]; // Output 4 <- Input 3
+  packetBuffer[11] = paddedPin[0]; // Output 5 <- Input 0
+  
+  // --- Parameter 1: Partition Assignment (0-indexed) ---
+  packetBuffer[12] = (byte)((partitionNum - 1) & 0xFF);
+  
+  // --- Parameter 2: Mode Byte Assembly ---
+  byte modeByte = 0x00;
+  if (!isArming) {
+    modeByte = 0x00; 
+  } else {
+    if (profileNum == 1) {
+      modeByte = 0x01; 
+    } else {
+      byte stayProfileOffset = (byte)(profileNum - 2); 
+      modeByte = (byte)((stayProfileOffset << 4) | 0x02);
+    }
+  }
+  packetBuffer[13] = modeByte;
+
+
+  finalisePacket(packetBuffer);
+  return true;
+}
 
 
 
@@ -6,16 +501,664 @@
 
 
 
+bool prepareTimeSyncQuery(byte* packetBuffer, byte currentSequenceID) {
+  // Clamp the sequence ID strictly between 0 and 15
+  byte safeSequence = (byte)(currentSequenceID & 0x0F);
+
+  packetBuffer[0] = 0x53; // Start of Frame ('S')
+  packetBuffer[1] = 0x52; // Message Type ('R')
+  packetBuffer[2] = safeSequence; // The running index step
+  packetBuffer[3] = 0x02; // Data Length (2 payload bytes follow)
+  packetBuffer[4] = 0x44; // 'D'
+  packetBuffer[5] = 0x64; // 'd' (Date/Clock Header)
+  
+  finalisePacket(packetBuffer);
+  return true;
+}
+
+/**
+ * Assembles a Secure Control / Configuration Session initialization packet (53 43 / 41 53).
+ * Uses the hardcoded linear session token formula to satisfy the firmware bridge.
+ * 
+ * @param packetBuffer      The target array where the packet will be built.
+ * @param currentSequenceID The current running 0-15 index of your ESP loop.
+ * @return                  The total length of the generated frame before finalising.
+ */
+bool prepareSecureControlSession(byte* packetBuffer, byte currentSequenceID) {
+  byte safeSequence = (byte)(currentSequenceID & 0x0F);
+
+  packetBuffer[0] = 0x53; // Start of Frame ('S')
+  packetBuffer[1] = 0x43; // Message Type ('C' - Control Session)
+  packetBuffer[2] = safeSequence; // The running index step
+  packetBuffer[3] = 0x08; // Data Length (8 bytes follow)
+  
+  // Payload Header: 'A' 'S' (Area Status/Session Sync Header)
+  packetBuffer[4] = 0x41; 
+  packetBuffer[5] = 0x53; 
+  
+  // Static hardware partition allocation mapping configuration profile array mask
+  packetBuffer[6] = 0x05;
+  packetBuffer[7] = 0x03;
+  packetBuffer[8] = 0x05;
+  packetBuffer[9] = 0x02;
+  packetBuffer[10] = 0x04;
+  packetBuffer[11] = 0x01;
+
+  finalisePacket(packetBuffer);
+  return true;
+}
+
+
+
+bool generateTimeWriteCommand(byte* packetBuffer, byte sequenceID, int yr, int mth, int day, int hr, int min, int sec) {
+  packetBuffer[0] = 0x53; // Start of Frame ('S')
+  packetBuffer[1] = 0x57; // Message Type 'W' (Write Command Profile)
+  packetBuffer[2] = (byte)(sequenceID & 0x0F);
+  packetBuffer[3] = 0x08; // Data Length (8 bytes of data payload follow)
+  packetBuffer[4] = 0x44; // 'D'
+  packetBuffer[5] = 0x54; // 'T' (Data Time Write Header)
+  
+  // Inject the raw calendar parameters directly into the payload array slots
+  packetBuffer[6] = (byte)(yr & 0xFF);
+  packetBuffer[7] = (byte)(mth & 0xFF);
+  packetBuffer[8] = (byte)(day & 0xFF);
+  packetBuffer[9] = (byte)(hr & 0xFF);
+  packetBuffer[10] = (byte)(min & 0xFF);
+  packetBuffer[11] = (byte)(sec & 0xFF);
+
+  finalisePacket(packetBuffer);
+  return true;
+}
 
 
 
 
 
 
+void default_generator(byte* packet) {
+  // Extract the payload length dynamically from index 3
+  byte payloadLength = packet[3];
+
+  // The two checksum slots sit immediately after the 6-byte header + payload data
+  int cs1Index = 6 + payloadLength;
+  int cs2Index = 6 + payloadLength + 1;
+
+  // Modifying the array directly in memory (Placeholder values for now)
+  packet[cs1Index] = 0x00; 
+  packet[cs2Index] = 0x00;
+}
 
 
-// Send Di to panel
-// await reply
-// Process replies
-// 
 
+void generate_checksum_SRDi(byte* packet) {
+  byte seq = packet[2];
+
+  int cs1Index = 6; // 'val' sits right after payload_cmd (0x69 / 'i')
+  int cs2Index = 7; // 'chk' follows 'val'
+  int eofIndex = 8; // 'eof' locks at the tail end
+
+  byte val = (0x02 + seq) & 0xFF;
+  byte chk = (0x93 + (0x04 * seq)) & 0xFF;
+
+  packet[cs1Index] = val;
+  packet[cs2Index] = chk;
+  packet[eofIndex] = 0x64;
+}
+
+
+
+
+void generate_checksum_SCAS(byte* packet) {
+  // 1. Extract variables directly from their fixed header indices
+  byte seq    = packet[2];
+  byte length = packet[3];
+
+  // 2. Dynamic index calculation matching the Python slicing boundary
+  int cs1Index = 6 + length;     // This maps to where 'val' goes
+  int cs2Index = 6 + length + 1; // This maps to where 'chk' goes
+  int eofIndex = 6 + length + 2; // This maps to where 'eof' goes
+
+  // 3. Mathematical Calculations (with explicit 16-bit carry tracking)
+  uint16_t sum1 = 0xF3 + seq;
+  byte val = (sum1 + (sum1 >> 8)) & 0xFF;
+
+  uint16_t sum2 = 0xCD + (seq * 0x0A);
+  byte chk = (sum2 & 0xFF) + (sum2 >> 8); // Carry reinjection line
+
+  // 4. In-Place Writing (Modifying the original buffer slots directly)
+  packet[cs1Index] = val;
+  packet[cs2Index] = chk;
+  packet[eofIndex] = 0x64; // Ensures the 'eof' byte is locked at the tail end
+}
+
+void generate_checksum_SRDu(byte* packet) {
+  // 1. Extract variables from the fixed header slots
+  byte seq    = packet[2];
+  byte length = packet[3];
+
+  // 2. Dynamic index calculation matching the Python boundaries
+  int cs1Index = 6 + length;     // 'val' location
+  int cs2Index = 6 + length + 1; // 'chk' location
+  int eofIndex = 6 + length + 2; // 'eof' location
+
+  // --- Calculate 'val' ---
+  // Sum all packet bytes up to the end of the payload data (indices 0 to 5 + length)
+  uint32_t totalSum = 0;
+  int totalBytesToSum = 6 + length;
+  for (int i = 0; i < totalBytesToSum; i++) {
+    totalSum += packet[i];
+  }
+  // Apply the subtraction constraint (unsigned byte handles modulo 256 natively)
+  byte val = (byte)((totalSum - 0x51) & 0xFF);
+
+  // --- Calculate Payload Score ---
+  // Replicates get_payload_score_SRDu logic locally
+  uint32_t payloadScore = 0;
+  int payloadStartIndex = 6;
+  
+  for (int i = 0; i < length; i++) {
+    byte b = packet[payloadStartIndex + i];
+    int digit = b - 0x30;       // Convert ASCII character to raw numerical digit
+    int weight = length - i;    // Descending weight: length, length-1, ... down to 1
+    payloadScore += (digit * weight);
+  }
+
+  // --- Calculate 'chk' ---
+  // Replicates find_calculated_checksum_SRDu logic locally
+  uint32_t rawChecksum = payloadScore + 0x1E + (seq * 10);
+
+  // Carry bit reinjection loop matching the 'while raw > 0xFF' block
+  while (rawChecksum > 0xFF) {
+    rawChecksum = (rawChecksum & 0xFF) + (rawChecksum >> 8);
+  }
+  byte chk = (byte)(rawChecksum & 0xFF);
+
+  // 3. In-Place Writing (Modifying the original buffer slots directly)
+  packet[cs1Index] = val;
+  packet[cs2Index] = chk;
+  packet[eofIndex] = 0x64; // Trailer byte ('d')
+}
+
+
+void generate_checksum_SRDR(byte* packet) {
+  // 1. Extract the sequence counter from its fixed header index
+  byte seq = packet[2];
+
+  // 2. Dynamic index calculation matching the Python output layout
+  // (Since DR has no long payload buffer, val and chk sit at fixed slots)
+  int cs1Index = 6; // 'val' goes immediately after 'payload_cmd' at index 5
+  int cs2Index = 7; // 'chk' goes right after 'val'
+  int eofIndex = 8; // 'eof' locks at the tail end
+
+  // 3. Mathematical Calculations clamped cleanly to 8-bit bounds
+  byte val = (0xEA + seq) & 0xFF;
+  byte chk = (0x7C + 0x04 * seq) & 0xFF;
+
+  // 4. In-Place Writing (Modifying the original buffer slots directly)
+  packet[cs1Index] = val;
+  packet[cs2Index] = chk;
+  packet[eofIndex] = 0x64; // Trailer byte ('d')
+}
+
+
+void generate_checksum_SRDL(byte* packet) {
+  // 1. Extract the sequence counter from its fixed header index
+  byte seq = packet;
+
+  // 2. Mathematical Calculations clamped cleanly to 8-bit bounds
+  byte val = (0xE4 + seq) & 0xFF;
+  byte chk = (0x76 + (0x04 * seq)) & 0xFF;
+
+  // 3. Structural Modification
+  // Because the Python script drops payload_cmd (index 5) out of this layout, 
+  // we pull the checksum parameters back by 1 index slot to match the array layout.
+  int cs1Index = 5; // 'val' overwrites payload_cmd
+  int cs2Index = 6; // 'chk' follows 'val'
+  int eofIndex = 7; // 'eof' locks at index 7
+
+  // 4. In-Place Writing (Modifying the original buffer slots directly)
+  packet[cs1Index] = val;
+  packet[cs2Index] = chk;
+  packet[eofIndex] = 0x64; // Trailer byte ('d')
+}
+
+
+
+
+
+void generate_checksum_SRDd(byte* packet) {
+  // 1. Extract the sequence counter from its fixed header index
+  byte seq = packet[2];
+
+  // 2. Dynamic index calculation matching the Python output layout
+  int cs1Index = 6; // 'val' goes immediately after 'payload_cmd' at index 5
+  int cs2Index = 7; // 'chk' goes right after 'val'
+  int eofIndex = 8; // 'eof' locks at the tail end
+
+  // 3. Mathematical Calculations (tracking potential 16-bit carry overflows)
+  uint16_t sum1 = 0xFC + seq;
+  byte val = (sum1 + (sum1 >> 8)) & 0xFF;
+
+  byte chk = (0x8E + (seq * 0x04)) & 0xFF;
+
+  // 4. In-Place Writing (Modifying the original buffer slots directly)
+  packet[cs1Index] = val;
+  packet[cs2Index] = chk;
+  packet[eofIndex] = 0x64; // Trailer byte ('d')
+}
+
+
+
+
+void generate_checksum_SyncRequest(byte* packet) {
+  byte seq = packet[2];
+  byte target_idx = packet[6];
+
+  // Calculate 'val' dynamically by summing all structural bytes from index 0 to 6
+  uint32_t headerSum = 0;
+  for (int i = 0; i <= 6; i++) {
+    headerSum += packet[i];
+  }
+  byte val = (byte)((headerSum - 0x152) & 0xFF);
+
+  // Calculate 'chk' using the linear multiplier logic
+  byte chk = (0xB0 + (4 * seq) + (2 * target_idx)) & 0xFF;
+
+  // Write in-place into the trailing slots of a 10-byte packet layout
+  packet[7] = val;
+  packet[8] = chk;
+  packet[9] = 0x64; // Trailer byte ('d')
+}
+
+
+
+
+
+void finalisePacket(byte* packet) {
+  // Extract characters directly from their exact array indices
+  byte msg_type    = packet[1];
+  byte payload_type = packet[4];
+  byte payload_cmd  = packet[5];
+
+  // Match 'R' (0x52) + 'D' (0x44) + 'L' (0x4C)
+  if (msg_type == 0x52 && payload_type == 0x44 && payload_cmd == 0x4C) {
+    generate_checksum_SRDL(packet);
+    return;
+  }
+
+  // Match 'R' (0x52) + 'D' (0x44) + 'R' (0x52)
+  if (msg_type == 0x52 && payload_type == 0x44 && payload_cmd == 0x52) {
+    generate_checksum_SRDR(packet);
+    return;
+  }
+
+  // Match 'R' (0x52) + 'D' (0x44) + 'u' (0x75)
+  if (msg_type == 0x52 && payload_type == 0x44 && payload_cmd == 0x75) {
+    generate_checksum_SRDu(packet);
+    return;
+  }
+
+  // Match 'R' (0x52) + 'D' (0x44) + 'd' (0x64)
+  if (msg_type == 0x52 && payload_type == 0x44 && payload_cmd == 0x64) {
+    generate_checksum_SRDd(packet);
+    return;
+  }
+
+  // Match 'C' (0x43) + 'A' (0x41) + 'S' (0x53)
+  if (msg_type == 0x43 && payload_type == 0x41 && payload_cmd == 0x53) {
+    generate_checksum_SCAS(packet);
+    return;
+  }
+
+
+  // Match 'R' (0x52) + 'D' (0x44) + 'i' (0x69) -> Device Discovery Inquiry
+  if (msg_type == 0x52 && payload_type == 0x44 && payload_cmd == 0x69) {
+    generate_checksum_SRDi(packet);
+    return;
+  }
+
+
+  if (msg_type == 0x52 && payload_type == 0x44 && packet[3] == 0x03) {
+    generate_checksum_SyncRequest(packet);
+    return;
+  }
+
+  // Fallback to the default arithmetic algorithm
+  default_generator(packet);
+}
+
+
+
+/**
+ * 
+ * HardwareChecksum = (FlatSumFromIndex0 + (4 * SequenceID) + 0x5B) & 0xFF
+* HardwareChecksum = (FlatSumFromIndex0 + (4 * SequenceID) + 0x53) & 0xFF
+
+ * 
+ */
+
+
+
+
+
+/**
+ * End of packet builders
+ * 
+ */
+
+
+
+String buildPartitionStatusJson(const byte* incomingBuffer) {
+  JsonDocument doc;
+  JsonArray partitionArray = doc.to<JsonArray>();
+
+  const int dataStartIndex = 6;
+
+  for (int i = 0; i < 4; i++) {
+    byte armedByte = incomingBuffer[dataStartIndex + i];
+    byte alarmByte = incomingBuffer[dataStartIndex + 4 + i];
+
+    // Extract raw nibbles (Right-to-Left)
+    byte armNibbleOdd  = armedByte & 0x0F;        // Partition 1, 3, 5, 7
+    byte armNibbleEven = (armedByte >> 4) & 0x0F;  // Partition 2, 4, 6, 8
+
+    byte alarmNibbleOdd  = alarmByte & 0x0F;
+    byte alarmNibbleEven = (alarmByte >> 4) & 0x0F;
+
+    int oddPartNum  = (i * 2) + 1;
+    int evenPartNum = (i * 2) + 2;
+
+    // --- Clean State Resolution Lambda ---
+    auto resolveStatus = [](byte armNibble, byte alarmNibble) -> const char* {
+      if (alarmNibble == 1) {
+        return "Triggered"; // Alarm is actively ringing!
+      }
+      switch (armNibble) {
+        case 1:  return "Away Armed";
+        case 2:  return "Stay Armed";
+        default: return "Disarmed";
+      }
+    };
+
+    // Append Odd Partition
+    JsonObject pOdd = partitionArray.add<JsonObject>();
+    pOdd["partition"] = oddPartNum;
+    pOdd["status"] = resolveStatus(armNibbleOdd, alarmNibbleOdd);
+
+    // Append Even Partition
+    JsonObject pEven = partitionArray.add<JsonObject>();
+    pEven["partition"] = evenPartNum;
+    pEven["status"] = resolveStatus(armNibbleEven, alarmNibbleEven);
+  }
+
+  String jsonOutput;
+  serializeJson(doc, jsonOutput);
+  return jsonOutput;
+}
+
+
+
+
+String parseZonesToJSON(const byte* zoneData) {
+  // Allocate memory for the JSON document (64 zones * roughly 40 bytes each)
+  JsonDocument doc;
+  JsonArray zonesArray = doc.to<JsonArray>();
+
+  // Loop through all 32 bytes of zone data
+  for (int i = 0; i < 32; i++) {
+    byte currentByte = zoneData[i];
+
+    // Extract the two zones from this byte (Right-to-Left)
+    byte rightNibble = currentByte & 0x0F;        // Odd Zone
+    byte leftNibble = (currentByte >> 4) & 0x0F;  // Even Zone
+
+    // Calculate actual Zone Numbers (1-indexed)
+    int oddZoneNum = (i * 2) + 1;
+    int evenZoneNum = (i * 2) + 2;
+
+    // --- Helper Lambda to Map Nibble States ---
+    auto mapState = [](byte nibble) -> const char* {
+      switch (nibble) {
+        case 1:  return "Violated";
+        case 4:  return "Bypassed";
+        default: return "Normal"; // 0 and any unmapped bits
+      }
+    };
+
+    // Add Odd Zone object to array
+    JsonObject zOdd = zonesArray.add<JsonObject>();
+    zOdd["zone"] = oddZoneNum;
+    zOdd["status"] = mapState(rightNibble);
+
+    // Add Even Zone object to array
+    JsonObject zEven = zonesArray.add<JsonObject>();
+    zEven["zone"] = evenZoneNum;
+    zEven["status"] = mapState(leftNibble);
+  }
+
+  // Serialize the JSON structure into a string
+  String jsonOutput;
+  serializeJson(doc, jsonOutput);
+  return jsonOutput;
+}
+
+
+
+
+
+/**
+ * Parses an incoming panel response packet to extract its current clock state.
+ * 
+ * @param incomingBuffer The raw byte array received from the panel.
+ * @param length         The total length of the received packet.
+ * @return               A populated PanelDateTime struct containing the calendar values.
+ */
+PanelDateTime parsePanelTimeResponse(const byte* incomingBuffer, int length) {
+  PanelDateTime panelClock = {0, 0, 0, 0, false};
+
+  // 1. Safety check: Ensure it matches the 12-byte frame size of a panel clock response
+  if (length < 12) return panelClock;
+
+  // 2. Verify packet integrity parameters: SOF ('S') and Header ('D', 'd')
+  if (incomingBuffer[0] != 0x53 || incomingBuffer[4] != 0x44 || incomingBuffer[5] != 0x64) {
+    return panelClock; 
+  }
+
+  // 3. Extract the raw hexadecimal payload bytes from their exact array slots
+  panelClock.year   = (int)incomingBuffer[6]; // Index 6: 0x1A -> 26 (2026)
+  panelClock.month  = (int)incomingBuffer[7]; // Index 7: 0x07 -> 7 (July)
+  panelClock.day    = (int)incomingBuffer[8]; // Index 8: 0x01 -> 1 (1st)
+  panelClock.minute = (int)incomingBuffer[9]; // Index 9: Live minute value
+  panelClock.isValid = true;
+
+  return panelClock;
+}
+
+
+
+
+   
+
+int checkClockDrift(PanelDateTime panelTime) {
+  // 1. Structural Guard: Abort immediately if the incoming panel packet was malformed
+  if (!panelTime.isValid) return -1;
+
+  // 2. Fetch the raw total seconds running on the ESP's local background clock
+  time_t nowSeconds;
+  time(&nowSeconds);
+
+  // 3. Pass the system seconds into the calendar compiler structure
+  struct tm *timeStructure = localtime(&nowSeconds);
+
+  // 4. Extract the clean integer value for the current live network minute
+  int cachedDeviceMinute = timeStructure->tm_min;
+  
+  // 5. Calculate the raw difference in minutes between the panel and the ESP
+  int driftMinutes = abs(panelTime.minute - cachedDeviceMinute);
+
+  // 6. Handle hour-wrapping boundaries gracefully
+  // (e.g., if panel says minute 59, but the ESP local clock says minute 01, drift is 2 mins, not 58)
+  if (driftMinutes > 30) {
+    driftMinutes = 60 - driftMinutes;
+  }
+
+  return driftMinutes;
+}
+
+
+
+
+/**
+ * Placeholder verification template to validate panel replies.
+ */
+bool isIncomingPacketValid(const byte* packetBuffer, int totalLength) {
+  if (totalLength < 6) return false;
+  if (packetBuffer[totalLength - 1] != 0x64) return false;
+  
+  int checksumIndex = totalLength - 2;
+  byte embeddedChecksum = packetBuffer[checksumIndex];
+  
+  unsigned int checksumTotal = 0;
+  for (int i = 0; i < checksumIndex; i++) {
+    checksumTotal += packetBuffer[i];
+  }
+  return ((byte)(checksumTotal & 0xFF) == embeddedChecksum);
+}
+
+
+
+/**
+ * Dispatches raw packets safely out to the physical panel motherboard.
+ */
+void sendPacketToPanel(byte* outboundBuffer, int length) {
+  panelBusSerial.write(outboundBuffer, length);
+  panelBusSerial.flush(); // Clear internal hardware transmission blocks immediately
+}
+
+
+
+/**
+ * Assembles, finalizes, and dispatches a Time/Date Sync Query down the wire.
+ * Automatically engages the interlocking handshake flag to prevent bus collisions.
+ */
+void triggerTimeSyncTransaction() {
+  // 1. Allocate a temporary local buffer for the outbound transmission array
+  byte txBuffer[16];
+
+  // 2. Build the base Time Sync query structure using the global tracking index
+  // Fills array slots up to index 6 and returns the raw payload length
+  int payloadLen = prepareTimeSyncQuery(txBuffer, globalHyypSequence);
+
+  // 3. Pass the array to the finalizer to calculate the checksum and append 0x64
+  int finalSize = finalizePacket(txBuffer, payloadLen);
+
+  // 4. Commit the fully formed packet to the physical panel serial stream
+  sendPacketToPanel(txBuffer, finalSize);
+
+  // 5. Engage the lock flag to freeze Routine B until the panel returns its clock state
+  waitingForPanelResponse = true;
+}
+
+
+
+/**
+ * Pulls current real-world parameters from the ESP's local background clock,
+ * builds a 44 54 Time Write packet, and forces it down to the panel hardware.
+ */
+void executeHardwareTimeSync() {
+  byte txBuffer[16];
+
+  // 1. Fetch the raw time direct from the ESP's running background system clock
+  time_t nowSeconds;
+  time(&nowSeconds);
+
+  // 2. Pass the system seconds into the calendar compiler structure
+  struct tm *timeStructure = localtime(&nowSeconds);
+
+  // 3. Extract the clean integer values from the cached system structure
+  int currentYear   = timeStructure->tm_year - 100; // e.g., 2026 -> 26
+  int currentMonth  = timeStructure->tm_mon + 1;    // 0-indexed to 1-12 standard
+  int currentDay    = timeStructure->tm_mday;       
+  int currentHour   = timeStructure->tm_hour;       
+  int currentMinute = timeStructure->tm_min;        
+  int currentSecond = timeStructure->tm_sec;        
+
+  // 4. Assemble the raw 44 54 Time/Date write command structure 
+  int payloadLen = generateTimeWriteCommand(txBuffer, globalHyypSequence, 
+                                            currentYear, currentMonth, currentDay, 
+                                            currentHour, currentMinute, currentSecond);
+
+  // 5. Attach the checksum and 0x64 EOF tag onto our array
+  int finalSize = finalizePacket(txBuffer, payloadLen);
+
+  // 6. Commit the finished correction frame to the panel serial lines
+  sendPacketToPanel(txBuffer, finalSize);
+
+  // 7. Increment your sequence tracking index to maintain synchronization
+  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+}
+
+
+
+/**
+ * Automatically manages background NTP synchronization.
+ * Retries every 60 seconds until first sync, then shifts to every 60 minutes.
+ */
+void manageBackgroundNtpSync() {
+  unsigned long now = millis();
+
+  // Check if the designated interval has passed since our last network attempt
+  if (now - lastNtpAttemptTime >= ntpIntervalMs) {
+    lastNtpAttemptTime = now;
+
+    // Trigger a live background fetch from your WiFi NTP Client instance
+    if (timeClient.update()) {
+      
+      // 1. Extract the raw Unix Epoch seconds from the successful network hit
+      time_t epochTime = timeClient.getEpochTime();
+      
+      // 2. Inject this epoch directly into the ESP8266's internal system clock
+      struct timeval tv = { .tv_sec = epochTime, .tv_usec = 0 };
+      settimeofday(&tv, NULL);
+
+      // 3. Update our state machine variables based on success
+      if (!localClockHasFirstSync) {
+        localClockHasFirstSync = true;
+        ntpIntervalMs = 3600000; // Success! Shift the interval from 60 seconds to 60 minutes
+      }
+    } else {
+      // Fetch failed (e.g., temporary Wi-Fi or internet drop). 
+      // Leave localClockHasFirstSync false so it aggressively retries again in 60 seconds.
+    }
+  }
+}
+
+
+/**
+ * Monitors connection state variables and schedules routine panel time audits.
+ * Call this function continuously inside your running heartbeat loop area.
+ */
+void managePanelTimeSyncSchedule() {
+  unsigned long now = millis();
+
+  // 1. Guard Rule: If the ESP hasn't locked onto internet time yet, abort immediately.
+  // We cannot audit the panel's drift until the ESP possesses an accurate reference clock!
+  if (!localClockHasFirstSync) {
+    return;
+  }
+
+  // 2. Guard Rule: If we are currently frozen waiting for the panel to finish 
+  // answering a previous heartbeat query, skip this turn to prevent bus collisions.
+  if (waitingForPanelResponse) {
+    return;
+  }
+
+  // 3. Check if exactly 1 minute has elapsed since our last clock audit transaction
+  if (now - lastPanelClockCheckTime >= panelClockCheckIntervalMs) {
+    lastPanelClockCheckTime = now;
+
+    // 4. Forcefully override the standard heartbeat loop window and fire an active 
+    // Time/Date sync query packet (44 64) down the wire right now
+    triggerTimeSyncTransaction();
+  }
+}
