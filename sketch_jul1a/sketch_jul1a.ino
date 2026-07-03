@@ -34,6 +34,12 @@ void setup() {
   pinMode(spyPanelTX, INPUT);
   pinMode(spyPanelRX, INPUT);
 
+
+  Serial.begin(19200); // Initialize hardware serial speed
+  Serial.swap();       // Instantly moves the RX/TX hardware lines to D7 and D8!
+  
+
+
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
   while (WiFi.status() != WL_CONNECTED) { delay(500); }
@@ -42,7 +48,7 @@ void setup() {
   ArduinoOTA.setHostname(otaName);
   ArduinoOTA.begin();
 
-  // Securely lock the system to the verified IDS x64 native baud rate profile
+
   panelSerial.begin(19200, SWSERIAL_8N1, spyPanelTX, -1, false, 256);
   hyypSerial.begin(19200, SWSERIAL_8N1, spyPanelRX, -1, false, 256);
 }

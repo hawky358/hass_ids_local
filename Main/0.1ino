@@ -24,6 +24,10 @@ const char* mqtt_password = "your_mqtt_password";
 const char* topic_zone_state = "ids/alarm/zone_status";
 const char* topic_time_state = "ids/alarm/panel_time";
 
+// Maximum expected packet size configuration for the alarm bus
+
+
+
 WiFiClient espClient;           
 PubSubClient mqttClient(espClient); 
 
@@ -38,6 +42,15 @@ struct PanelDateTime {
   bool isValid;
 };
 
+
+struct PanelDiscoveryInfo {
+  int sequenceNumber;
+  int dataLength;
+  String modelProfileCode;
+};
+
+
+
 enum PanelResponseType {
   PANEL_RESP_INVALID_OR_CORRUPT,
   PANEL_RESP_UNKNOWN_TYPE,
@@ -50,20 +63,33 @@ enum PanelResponseType {
   PANEL_RESP_PARTITION_STATUS_RECEIVED //
 };
 
+struct ParsedAlarmEvent {
+  int actionModifier;
+  int rawPartitionByte;
+  int partitionId;
+  int stayProfileNum;
+  int familyAnchor;
+  int parameter;
+  String partitionName;
+  String familyName;
+  String actionName;
+  String fullSummary;
+};
+
 
 
 
 enum SystemState {
-  STATE_BOOT_DISCOVERY,   // Aggressively querying to find the panel motherboard
-  STATE_RUNNING_HEARTBEAT // Panel verified, running normal background cycles
+  STATE_BOOT_DISCOVERY,
+  STATE_INITIAL_HANDSHAKE,
+  STATE_RUNNING_HEARTBEAT,
+  STATE_SESSION_TEARDOWN
 };
 
-// Global system state tracking variable (starts instantly in Discovery mode)
-SystemState currentSystemState = STATE_BOOT_DISCOVERY;
 
 
-// Increase speed of inquiries during boot discovery (e.g., every 250ms)
-unsigned long discoveryIntervalMs = 2500; 
+
+
 
 
 // ====================================================================
@@ -73,14 +99,29 @@ unsigned long discoveryIntervalMs = 2500;
 const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
 const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
 
+
+byte rxBuffer[PANEL_RX_BUFFER_SIZE];
+int rxIndex = 0;
+
 // Global Sequence Tracking Variables
 byte globalHyypSequence = 0x00;     // Counter loops continuously from 0x00 to 0x0F
 bool sendDeviceReadyNext = false;   // Alternates between Data Link (false) and Device Ready (true)
 // Global Panel Tracking Variables
 byte globalPanelSequence = 0x00;    // Stores the last verified Sequence ID sent by the panel
 bool isPanelSynchronized = false;   // Flags if the panel's index matches our math loop rule
-
 bool waitingForPanelResponse = false; 
+const unsigned long discoveryIntervalMs = 500; // Poll aggressively during boot
+const int PANEL_RX_BUFFER_SIZE = 64; 
+
+// Global system state tracking variable (starts instantly in Discovery mode)
+SystemState currentSystemState = STATE_BOOT_DISCOVERY;
+
+
+// Increase speed of inquiries during boot discovery (e.g., every 250ms)
+
+
+
+
 
 // Global timing anchor variable to keep track of when we last polled the panel clock
 unsigned long lastPanelClockCheckTime = 0;
@@ -142,144 +183,240 @@ void loop() {
   ArduinoOTA.handle();
   unsigned long now = millis();
   manageBackgroundNtpSync();
-  // --- PHASE 1: RECEIVE LOGIC (ACCUMULATE FROM PANEL) ---
-  while (panelBusSerial.available() > 0) {
-    byte b = panelBusSerial.read();
-    
-    // Safety guard against array boundary overflows
-    if (rxIndex < 64) {
-      rxBuffer[rxIndex] = b;
+
+  // --- PHASE 1: INBOUND DATA ACCUMULATOR ENGINE ---
+  panelEngineCheckInboundTraffic(now);
+
+  // --- PHASE 2: OUTBOUND STATE MANAGER ENGINE ---
+  panelEngineStateMachine(now);
+}
+
+
+void panelEngineCheckInboundTraffic(unsigned long now) {
+  // 1. Asynchronously sweep bytes from the wire via the abstraction wall
+  byte temporaryRxStorage[PANEL_RX_BUFFER_SIZE];
+  int freshBytesCount = fromPanelReceiveData(temporaryRxStorage, PANEL_RX_BUFFER_SIZE);
+
+  // 2. Accumulate fresh data into our persistent tracking cache if bytes landed
+  for (int i = 0; i < freshBytesCount; i++) {
+    if (rxIndex < PANEL_RX_BUFFER_SIZE) {
+      rxBuffer[rxIndex] = temporaryRxStorage[i];
       rxIndex++;
     }
-    lastByteReceivedTime = now;
+    lastByteReceivedTime = now; // Mark the exact microsecond the bus was last electrically active
   }
 
-  // If we have collected data and the serial bus has gone silent for 5ms, fire the packet processor
+  // 3. Silent Line Timeout Check: Process data if the bus goes completely quiet for 5ms
   if (rxIndex > 0 && (now - lastByteReceivedTime > packetTimeoutMs)) {
-    processCompletedPanelPacket(rxBuffer, rxIndex);
-    rxIndex = 0; // Wipe pointer index clear for next hardware frame capture
+    fromPanelProcessPacket(rxBuffer, rxIndex);
+    rxIndex = 0; // Wipe the pointer index clear immediately for the next hardware frame capture
   }
-
-  // --- PHASE 2: TRANSMIT LOGIC (STATE MULTIPLEXER) ---
-  
-  // ROUTINE A: If we are still trying to find the panel, query aggressively
-  if (currentSystemState == STATE_BOOT_DISCOVERY) {
-    if (now - lastHeartbeatTime >= discoveryIntervalMs) {
-      lastHeartbeatTime = now;
-      
-      byte txBuffer[16];
-      int payloadLen = prepareDeviceInquiry(txBuffer, globalHyypSequence);
-      int finalSize = finalizePacket(txBuffer, payloadLen);
-      
-      sendPacketToPanel(txBuffer, finalSize);
-      
-      // Keep the sequence counter rolling for discovery mapping
-      globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
-    }
-  }
-  
-  // ROUTINE B: Once connected, execute the standard 1-second heartbeat loop
- // ROUTINE B: Once connected, execute the interlocked query-response heartbeat loop
-  else if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
-    managePanelTimeSyncSchedule();
-    // Only attempt to transmit the next query if the 1-second interval has passed 
-    // AND we are not currently waiting for the panel to finish answering our previous question!
-    if (!waitingForPanelResponse && (now - lastHeartbeatTime >= heartbeatIntervalMs)) {
-      lastHeartbeatTime = now;
-      
-      byte txBuffer[16];
-      int payloadLen = 0;
-
-      // 1. Alternately assemble the correct outbound query frame structure
-      if (!sendDeviceReadyNext) {
-        payloadLen = prepareDataLinkInitiation(txBuffer, globalHyypSequence);
-        sendDeviceReadyNext = true; // Toggle flag so the next turn executes a DR check
-      } else {
-        payloadLen = prepareDeviceReadyInitiation(txBuffer, globalHyypSequence);
-        sendDeviceReadyNext = false; // Toggle flag so the next turn executes a DL check
-      }
-
-      // 2. Attach the mathematical Checksum and 0x64 EOF marker
-      int finalSize = finalizePacket(txBuffer, payloadLen);
-      
-      // 3. Fire the packet down the wire to the panel motherboard
-      sendPacketToPanel(txBuffer, finalSize);
-      
-      // 4. Set the lock flag! Routine B is now frozen until the panel answers back.
-      waitingForPanelResponse = true;
-    }
-  }
-      
-
 }
-  
 
- 
 
-void processCompletedPanelPacket(const byte* buffer, int length) {
-  PanelResponseType responseType = decodePanelResponse(buffer, length);
+
+
+
+
+void panelEngineStateMachine(unsigned long now) {
+  switch (currentSystemState) {
+    case STATE_BOOT_DISCOVERY:
+      panelEngineHandleDiscovery(now);
+      break;
+
+    case STATE_RUNNING_HEARTBEAT:
+      managePanelTimeSyncSchedule();
+      panelEngineHandleHeartbeat(now);
+      break;
+
+    case STATE_SESSION_TEARDOWN:
+      panelEngineExecuteTeardown();
+      break;
+      
+    default:
+      // Catch-all safety fallback
+      break;
+  }
+}
+
+
+
+void panelEngineHandleDiscovery(unsigned long now) {
+  // Check if our aggressive startup polling interval has lapsed
+  if (now - lastHeartbeatTime >= discoveryIntervalMs) {
+    lastHeartbeatTime = now;
+    
+    byte txBuffer[PANEL_RX_BUFFER_SIZE];
+    
+    // Assemble the standard framed Device Inquiry 'Di' packet structure
+    txBuffer[0] = 0x53; // Start of Frame 'S'
+    txBuffer[1] = 0x52; // Request Format 'R'
+    txBuffer[2] = globalHyypSequence;
+    txBuffer[3] = 0x02; // Data Length (0x02 bytes of payload data follow)
+    txBuffer[4] = 0x44; // Payload Byte 1: 'D'
+    txBuffer[5] = 0x69; // Payload Byte 2: 'i'
+    
+    // Attach the mathematical Checksum and trailing 0x64 EOF marker
+    // Pass the buffer and the index of the last filled payload position (4)
+    int finalSize = finalizePacket(txBuffer, 4); 
+    
+    // Blast the completed frame cleanly through our single outbound bottleneck
+    toPanelSendData(txBuffer, finalSize);
+    
+    // Keep the sequence counter rolling so the panel logs sequential tracking indexes
+    globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  }
+}
+
+
+
+
+
+void panelEngineHandleHeartbeat(unsigned long now) {
+  // Lock Check: Freeze transmission if we are still waiting for an answer
+  if (waitingForPanelResponse) return;
+
+  if (now - lastHeartbeatTime >= heartbeatIntervalMs) {
+    lastHeartbeatTime = now;
+    
+    byte txBuffer[16];
+    int payloadLen = 0;
+
+    // Alternately assemble the correct outbound heartbeat structure
+    if (!sendDeviceReadyNext) {
+      payloadLen = prepareDataLinkInitiation(txBuffer, globalHyypSequence); // DL
+      sendDeviceReadyNext = true; 
+    } else {
+      payloadLen = prepareDeviceReadyInitiation(txBuffer, globalHyypSequence); // DR
+      sendDeviceReadyNext = false; 
+    }
+
+    int finalSize = finalizePacket(txBuffer, payloadLen);
+    
+    // Fire it directly through the single consolidated transmission bottleneck!
+    toPanelSendData(txBuffer, finalSize);
+  }
+}
+
+
+
+
+
+
+
+int fromPanelReceiveData(byte* destinationBuffer, int maxCapacity) {
+  int bytesRead = 0;
   
+  // --- PORT INTERFACE ACCUMULATOR ---
+  // To move to hardware UART later, change 'panelBusSerial' to your hardware serial port name here
+  while (panelBusSerial.available() > 0 && bytesRead < maxCapacity) {
+    destinationBuffer[bytesRead] = panelBusSerial.read();
+    bytesRead++;
+  }
+  
+  return bytesRead; // Returns the exact number of fresh bytes pulled from the port buffer
+}
+
+void toPanelSendData(const byte* txBuffer, int frameSize) {
+  // 1. Safety Guard: Prevent empty or malformed executions
+  if (frameSize <= 0 || txBuffer == NULL) return;
+
+  // 2. HARDWARE INTERFACE WALL
+  // When you migrate to hardware UART later, this is the ONLY line you change!
+  panelBusSerial.write(txBuffer, frameSize);
+  panelBusSerial.flush(); // Force processor to wait until hardware transmit FIFO is completely empty
+
+  // 3. AUTOMATED SOFTWARE BUS INTERLOCK
+  // If the packet starts with the standard framed header 'S' (0x53), 
+  // automatically lock the bus state machine until the panel replies!
+  if (txBuffer[0] == 0x53) { 
+    waitingForPanelResponse = true;
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ void fromPanelProcessPacket(const byte* buffer, int length) {
+  // Call our newly renamed, prefix-compliant command decoder
+  PanelResponseType responseType = fromPanelDecodeResponse(buffer, length);
   switch (responseType) {
     case PANEL_RESP_PANEL_FOUND:
       if (currentSystemState == STATE_BOOT_DISCOVERY) {
-        currentSystemState = STATE_RUNNING_HEARTBEAT; 
+        // CORRECTED TIMELINE STEP: Move to the handshake syncing phase first!
+        currentSystemState = STATE_INITIAL_HANDSHAKE; 
+        
+        // Reset our transmission metrics for a clean session handshake start
         globalHyypSequence = 0x00; 
-        waitingForPanelResponse = false; // Ensure transmission engine is unlocked on boot
+        waitingForPanelResponse = false; // Release the lock flag so we can immediately talk back!
+        
+        #ifdef DEBUG_PANEL_BUS
+          Serial.println("[fromPANEL]: Di Packet Accepted. State -> STATE_INITIAL_HANDSHAKE");
+        #endif
       }
       break;
       
     case PANEL_RESP_STATUS_NORMAL:
     case PANEL_RESP_NO_EVENTS_PENDING:
     case PANEL_RESP_STATUS_ALERT_EVENT:
+      if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
+        // Execute your newly refactored bitmask telemetry matrix parser
+        ParsedAlarmEvent currentEvent = parseTelemetryBlock(buffer);
+        String jsonOutput = generateTelemetryJson(buffer, currentEvent);
+        
+        if (client && client.connected()) {
+          client.println("\r\n[EVENT PARSED]: " + currentEvent.fullSummary);
+          client.println("[JSON STREAM]:  " + jsonOutput + "\r\n");
+        }
+        Serial.println("\r\n[EVENT PARSED]: " + currentEvent.fullSummary);
+        Serial.println("[JSON STREAM]:  " + jsonOutput + "\r\n");
+
+        waitingForPanelResponse = false; // Relieve the lock to keep the bus flowing
+      }
+      break;
+
     case PANEL_RESP_TIME_DATA_RECEIVED:
       if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
-        // 1. Extract the time variables from the panel packet
         PanelDateTime currentPanelTime = parsePanelTimeResponse(buffer, length);
-        
-        // 2. Check the drift against the local system clock (No parameters required!)
         int measuredDrift = checkClockDrift(currentPanelTime);
-        
-        // 3. If the clock is wrong, execute the sync function and break out early
         if (measuredDrift > 1) {
           executeHardwareTimeSync();
           break; 
         }
       }
+      break; // Fixed missing break boundary from original code snippet
+
     case PANEL_RESP_ZONE_STATUS_RECEIVED: {
-      // 1. Generate the JSON string from the zone data inside the buffer
       String zoneJson = buildZoneStatusJson(buffer);
-      
-      // 2. Send the JSON payload out to your terminal client
       if (client && client.connected()) {
         client.println("\r\n--- New Zone Status Update (JSON) ---");
         client.println(zoneJson + "\r\n");
       }
-      
-      // 3. Unlock the transmission engine so the next cycle can run
       waitingForPanelResponse = false; 
       break;
     }
 
     case PANEL_RESP_PARTITION_STATUS_RECEIVED: {
-      // 1. Compile the partition states into a JSON string
       String partJson = buildPartitionStatusJson(buffer);
-      
-      // 2. Output to terminal client
       if (client && client.connected()) {
         client.println("\r\n--- New Partition Status Update (JSON) ---");
         client.println(partJson + "\r\n");
       }
-      
-      // 3. Unlock transmission engine flag
       waitingForPanelResponse = false; 
       break;
     }
-
-
     
     case PANEL_RESP_INVALID_OR_CORRUPT:
-      // If a corrupted line hits, do NOT increment the sequence index counter.
-      // Simply drop the lock flag so the ESP retries the same index step on the next cycle.
       waitingForPanelResponse = false; 
       break;
       
@@ -290,7 +427,7 @@ void processCompletedPanelPacket(const byte* buffer, int length) {
 
 
 
-PanelResponseType decodePanelResponse(const byte* incomingBuffer, int incomingLength) {
+PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomingLength) {
   // 1. Structural Validation Guard
   if (!isIncomingPacketValid(incomingBuffer, incomingLength)) {
     return PANEL_RESP_INVALID_OR_CORRUPT;
@@ -300,8 +437,6 @@ PanelResponseType decodePanelResponse(const byte* incomingBuffer, int incomingLe
   byte headerChar1 = incomingBuffer[4];
   byte headerChar2 = incomingBuffer[5];
 
-  // --- ROUTING MATRIX FOR LOCAL HYYP HOSTING ---
-
   // Match 'D' 'i' (0x44, 0x69) -> Panel responded to our Boot Discovery Inquiry!
   if (headerChar1 == 0x44 && headerChar2 == 0x69) {
     return PANEL_RESP_PANEL_FOUND;
@@ -309,19 +444,21 @@ PanelResponseType decodePanelResponse(const byte* incomingBuffer, int incomingLe
 
   // Match 'D' 'L' (0x44, 0x4C) -> Panel responded to our Data Link Handshake
   if (headerChar1 == 0x44 && headerChar2 == 0x4C) {
-    // Index 6 holds the system state byte. 
-    // 0x00 means quiet/normal. Any other value means a zone event/alert occurred!
-    byte systemState = incomingBuffer[6]; 
-    
-    if (systemState == 0x00) {
-      return PANEL_RESP_STATUS_NORMAL;
-    } else {
-      return PANEL_RESP_STATUS_ALERT_EVENT;
+    byte dataLength = incomingBuffer[3]; 
+    if (dataLength == 0x03) {
+      return PANEL_RESP_STATUS_NORMAL; // Standard empty heartbeat pulse
+    } 
+    else if (dataLength > 0x03) {
+      return PANEL_RESP_STATUS_ALERT_EVENT; // Contains live event data!
+    } 
+    else {
+      return PANEL_RESP_STATUS_MALFORMED;
     }
   }
 
   // Match 'N' (0x4E) -> Panel responded to our Device Ready Check with a keep-alive
-  // The second payload character for a null keep-alive notification profile is always 0x05
+  // Note: Your original comment noted "Match 'N' (0x4E)", but buffer[5] is actually 0x05, 
+  // which means it maps to the second payload byte of the SH frame!
   if (headerChar1 == 0x4E && headerChar2 == 0x05) {
     return PANEL_RESP_NO_EVENTS_PENDING;
   }
@@ -331,7 +468,7 @@ PanelResponseType decodePanelResponse(const byte* incomingBuffer, int incomingLe
     return PANEL_RESP_TIME_DATA_RECEIVED;
   }
   
-    // Match 'S' 'U' (0x53, 0x55) -> Status Update Macro Dump (Zones & Partitions)
+  // Match 'S' 'U' (0x53, 0x55) -> Status Update Macro Dump (Zones)
   if (headerChar1 == 0x53 && headerChar2 == 0x55) {
     return PANEL_RESP_ZONE_STATUS_RECEIVED;
   }
@@ -341,10 +478,48 @@ PanelResponseType decodePanelResponse(const byte* incomingBuffer, int incomingLe
     return PANEL_RESP_PARTITION_STATUS_RECEIVED;
   }
 
-
-  // Fallback if the packet structure is valid but uses an unhandled header
   return PANEL_RESP_UNKNOWN_TYPE; 
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+PanelDiscoveryInfo fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
+  PanelDiscoveryInfo info;
+  
+  // 1. Extract structural protocol metadata from fixed packet offsets
+  info.sequenceNumber = buffer[2];
+  info.dataLength     = buffer[3];
+
+  // 2. Extracted Hardware Profile Code Mapping Slot
+  // The raw profile bytes sit strictly from index 7 to index 14:
+  // [0x33, 0x30, 0x30, 0x30, 0x32, 0x38, 0x30, 0x30] -> "30002800"
+  
+  char charBuffer[9];
+  for (int i = 0; i < 8; i++) {
+    charBuffer[i] = (char)buffer[7 + i];
+  }
+  charBuffer[8] = '\0'; // Append null terminator safely
+  info.modelProfileCode = String(charBuffer);
+  
+
+  return info;
+}
+
+
+
+
 
 
 
@@ -943,6 +1118,116 @@ String parseZonesToJSON(const byte* zoneData) {
 }
 
 
+String generateTelemetryJson(const byte* buffer, const ParsedAlarmEvent& ev) {
+  // Extract date and time components from fixed packet index boundaries
+  int year   = 2000 + buffer[6];
+  int month  = buffer[7];
+  int day    = buffer[8];
+  int hour   = buffer[9];
+  int minute = buffer[10];
+  int second = buffer[11];
+
+  char timestamp[25];
+  sprintf(timestamp, "%04d-%02d-%02dT%02d:%02d:%02d", year, month, day, hour, minute, second);
+
+  // Compile JSON using continuous flat concatenation to ensure low heap usage
+  String json = "{";
+  json += "\"timestamp\":\"" + String(timestamp) + "\",";
+  json += "\"partition_id\":" + String(ev.partitionId) + ",";
+  json += "\"partition_name\":\"" + ev.partitionName + "\",";
+  json += "\"stay_profile_num\":" + String(ev.stayProfileNum) + ",";
+  json += "\"family_anchor_hex\":\"0x" + String(ev.familyAnchor, HEX) + "\",";
+  json += "\"family_name\":\"" + ev.familyName + "\",";
+  json += "\"action_modifier_hex\":\"0x" + String(ev.actionModifier, HEX) + "\",";
+  json += "\"action_name\":\"" + ev.actionName + "\",";
+  json += "\"parameter_raw_hex\":\"0x" + String(ev.parameter, HEX) + "\",";
+  json += "\"summary\":\"" + ev.fullSummary + "\"";
+  json += "}";
+
+  return json;
+}
+
+
+
+ParsedAlarmEvent parseTelemetryBlock(const byte* buffer) {
+  ParsedAlarmEvent ev;
+  
+  // 1. Extract raw 4-byte telemetry vector using explicit packet array index slots
+  ev.actionModifier   = buffer[12];
+  ev.rawPartitionByte = buffer[13];
+  ev.familyAnchor     = buffer[14];
+  ev.parameter        = buffer[15];
+
+  // 2. Decode Split-Nibble Register at Index 13 (Partition ID & Profile Number)
+  // Low 4 bits isolate Partition (0=P1, 1=P2, 2=P3, 3=P4)
+  ev.partitionId   = (ev.rawPartitionByte & 0x0F) + 1; 
+  ev.partitionName = "Partition " + String(ev.partitionId);
+
+  // High 4 bits track the Profile Number shift (0=Profile 1, 1=Profile 2, etc.)
+  ev.stayProfileNum = (ev.rawPartitionByte >> 4) + 1;
+
+  // 3. Decode the Core Family Anchor Matrix (Index 14)
+  switch (ev.familyAnchor) {
+    case 0x83: ev.familyName = "Stay Armed Profiles"; break;
+    case 0x82: ev.familyName = "Away Arming and Transits"; break;
+    case 0x84: ev.familyName = "Stay and Go Operations"; break;
+    case 0x03: ev.familyName = "Bypassed Arming Finality"; break;
+    case 0x01: ev.familyName = "Disarmed / Idle State"; break;
+    default:   ev.familyName = "Unknown Family Anchor (" + String(ev.familyAnchor, HEX) + ")"; break;
+  }
+
+  // 4. Decode the Action Modifier Matrix (Index 12)
+  switch (ev.actionModifier) {
+    case 0x55: ev.actionName = "Countdown Commenced / In Progress"; break;
+    case 0x02: ev.actionName = "Transition Cancelled / Aborted"; break;
+    case 0x00: ev.actionName = "State Concluded / Locked Secure"; break;
+    case 0x07: ev.actionName = "Armed Secure with Active Bypass"; break;
+    case 0x36: ev.actionName = "Disarm Successfully Executed from Stay"; break;
+    default:   ev.actionName = "Modifier Context (" + String(ev.actionModifier, HEX) + ")"; break;
+  }
+
+  // 5. Build Human-Readable Combined Summary Sentence
+  if (ev.familyAnchor == 0x01 && ev.actionModifier == 0x36) {
+    ev.fullSummary = ev.partitionName + ": Fully Disarmed from Stay State";
+  } 
+  else if (ev.familyAnchor == 0x01 && ev.actionModifier == 0x02) {
+    // Parameter 0x83 isolates a standard Disarm from Away from a countdown cancel
+    if (ev.parameter == 0x83) {
+      ev.fullSummary = ev.partitionName + ": Fully Disarmed from Away State";
+    } else {
+      ev.fullSummary = ev.partitionName + ": Active Exit Countdown Cancelled/Aborted";
+    }
+  }
+  else if (ev.familyAnchor == 0x82 && ev.actionModifier == 0x55) {
+    ev.fullSummary = ev.partitionName + ": Away Arm Exit Countdown Commenced";
+  }
+  else if (ev.familyAnchor == 0x82 && ev.actionModifier == 0x00) {
+    ev.fullSummary = ev.partitionName + ": Fully Away Armed (Standard Complete)";
+  }
+  else if (ev.familyAnchor == 0x84 && ev.actionModifier == 0x55) {
+    ev.fullSummary = ev.partitionName + ": 'Stay and Go' Exit Countdown Commenced";
+  }
+  else if (ev.familyAnchor == 0x03 && ev.actionModifier == 0x07) {
+    ev.fullSummary = ev.partitionName + ": Fully Away Armed (With Active Zone Bypass)";
+  }
+  else if (ev.familyAnchor == 0x83) {
+    // Uses the high-nibble dynamic profile result instead of hardcoded checks
+    ev.fullSummary = ev.partitionName + ": Fully Stay Armed (Profile " + String(ev.stayProfileNum) + ")";
+  }
+  else {
+    ev.fullSummary = ev.partitionName + " Status Update (Mod:0x" + String(ev.actionModifier, HEX) + " Fam:0x" + String(ev.familyAnchor, HEX) + ")";
+  }
+
+  return ev;
+}
+
+
+
+
+
+
+
+
 
 
 
@@ -1027,14 +1312,6 @@ bool isIncomingPacketValid(const byte* packetBuffer, int totalLength) {
 
 
 
-/**
- * Dispatches raw packets safely out to the physical panel motherboard.
- */
-void sendPacketToPanel(byte* outboundBuffer, int length) {
-  panelBusSerial.write(outboundBuffer, length);
-  panelBusSerial.flush(); // Clear internal hardware transmission blocks immediately
-}
-
 
 
 /**
@@ -1053,7 +1330,7 @@ void triggerTimeSyncTransaction() {
   int finalSize = finalizePacket(txBuffer, payloadLen);
 
   // 4. Commit the fully formed packet to the physical panel serial stream
-  sendPacketToPanel(txBuffer, finalSize);
+  toPanelSendData(txBuffer, finalSize);
 
   // 5. Engage the lock flag to freeze Routine B until the panel returns its clock state
   waitingForPanelResponse = true;
@@ -1092,7 +1369,7 @@ void executeHardwareTimeSync() {
   int finalSize = finalizePacket(txBuffer, payloadLen);
 
   // 6. Commit the finished correction frame to the panel serial lines
-  sendPacketToPanel(txBuffer, finalSize);
+  toPanelSendData(txBuffer, finalSize);
 
   // 7. Increment your sequence tracking index to maintain synchronization
   globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
