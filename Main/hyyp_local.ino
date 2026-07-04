@@ -171,7 +171,7 @@ SoftwareSerial panelBusSerial;
 
 // Non-blocking serial packet accumulator buffers
 unsigned long lastByteReceivedTime = 0;
-const unsigned long packetTimeoutMs = 20; // 5ms silence marks the end of a transmission
+const unsigned long packetTimeoutMs = 5; // 5ms silence marks the end of a transmission
 
 // Heartbeat interval timing variables
 unsigned long lastHeartbeatTime = 0;
@@ -180,46 +180,24 @@ const unsigned long lockTimeoutMs = 100;
 // --- NTP SERVER CONFIGURATION ---
 // Standard South African geographic pool server for fast, low-latency network sync
 const char* ntpServerName = "192.168.0.254"; 
-// South African Standard Time (SAST) is UTC+2. 
-// Math: 2 hours * 60 minutes * 60 seconds = 7200 seconds offset
-const long timeOffsetSeconds = 7200; 
 
 // Create the background network listeners required by the library
 WiFiUDP ntpUDP;
-NTPClient timeClient(ntpUDP, ntpServerName, timeOffsetSeconds);
+NTPClient timeClient(ntpUDP, ntpServerName);
+
 
 
 
 
 void setup() {
-    // 1. Initialize the native hardware serial port for core CPU crash logs
-    Serial.begin(115200);
-
-    // 2. Configure physical interface pin modes for the panel bus
-    pinMode(fromPanelPin, INPUT);
-    pinMode(toPanelPin, OUTPUT);
-
-    // 3. Fire up the local network wireless adapter architecture
-    WiFi.mode(WIFI_STA);
-    WiFi.begin(ssid, password);
-    while (WiFi.status() != WL_CONNECTED) { 
-      delay(500); 
-    }
-    
-    // 4. Start the network clock engine and force an immediate initialization poll
-    timeClient.begin();
-
-   // 5. Initialize your Over-The-Air firmware updater module
-    ArduinoOTA.setHostname(otaName);
-    ArduinoOTA.begin();
-
-
-    telnetServer.begin();
-    telnetServer.setNoDelay(true); // Disable Nagle's algorithm for instant streaming response
-
-    // 6. Map your software serial instance as a complete bidirectional hardware pipe
-    panelBusSerial.begin(19200, SWSERIAL_8N1, fromPanelPin, toPanelPin, false, 256);
+  initHardwarePins();
+  initWiFiNetwork();
+  initOTAService();
+  initTelnetServer();
+  initTimeSyncService();
+  initPanelBusSerial();
 }
+
 
 
 
@@ -229,8 +207,9 @@ void loop() {
   utilSynchroniseClock();
   panelEngineMaintainInterlock(now);
   utilMaintainTelnetServer();
-  // --- PHASE 1: INBOUND DATA ACCUMULATOR ENGINE ---
   panelEngineCheckInboundTraffic(now);
+  fromTelnetProcessCommands();
+
 
   static unsigned long lastLoopPrint = 0;
   if (now - lastLoopPrint >= 2000) {
@@ -244,10 +223,86 @@ void loop() {
   }
 
 
+
+
   // --- PHASE 2: OUTBOUND STATE MANAGER ENGINE ---
   panelEngineStateMachine(now);
 }
 
+/**
+ * Processes incoming user strings received from the network terminal client.
+ */
+void fromTelnetProcessCommands() {
+  // Guard Gate: Exit early if the network buffer holds no streaming character data
+  if (!telnetClient || !telnetClient.available()) {
+    return;
+  }
+
+  String terminalInput = telnetClient.readStringUntil('\n');
+  terminalInput.trim();
+
+  // Command routing gate array
+  if (terminalInput == "sync_time") {
+    toTelnetClientSendLog("fromTELNET: Received command 'sync_time'. Dispatching time sync frame.");
+    //toPanelSendTimeUpdate(); // Bridges your new calendar integer payload straight to the bus!
+  }
+}
+
+
+
+/**
+ * Configures raw CPU debug lines and physical hardware I/O pins.
+ */
+void initHardwarePins() {
+  pinMode(fromPanelPin, INPUT);
+  pinMode(toPanelPin, OUTPUT);
+}
+
+/**
+ * Boots the WiFi client in station mode and blocks until connected.
+ */
+void initWiFiNetwork() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) { 
+    delay(500); 
+  }
+}
+
+/**
+ * Provisions the network Over-The-Air local flashing daemon.
+ */
+void initOTAService() {
+  ArduinoOTA.setHostname(otaName);
+  ArduinoOTA.begin();
+}
+
+/**
+ * Boots the interactive live diagnostic terminal interface.
+ */
+void initTelnetServer() {
+  telnetServer.begin();
+  telnetServer.setNoDelay(true); // Disable Nagle's algorithm for instant streaming response
+}
+
+/**
+ * Initializes the software serial instance as a complete bidirectional hardware pipe.
+ */
+void initPanelBusSerial() {
+  panelBusSerial.begin(19200, SWSERIAL_8N1, fromPanelPin, toPanelPin, false, 256);
+}
+
+
+
+
+
+void initTimeSyncService() {
+  
+  setenv("TZ", "SAST-2", 1); 
+  tzset();
+  timeClient.begin();
+
+}
 
 /**
  * Asynchronously checks for new terminal connections and maintains the active network socket.
@@ -499,9 +554,7 @@ void toPanelSendDeviceInquiry() {
   
   // 2. Fire it straight out! No manual size calculation required at this layer.
   toPanelSendData(txBuffer);
-  
-  // Advance your rolling session sequence tracker safely
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+
 }
 
 
@@ -574,7 +627,19 @@ void panelEngineHandleHeartbeat(unsigned long now) {
 
 
 
+void utilLogCurrentSystemTime() {
+  time_t now = time(nullptr);
+  struct tm* timeInfo = localtime(&now);
 
+  // Buffer size 25 easily holds "YYYY-MM-DD HH:MM:SS"
+  char timeBuffer[25];
+  strftime(timeBuffer, sizeof(timeBuffer), "%Y-%m-%d %H:%M:%S", timeInfo);
+
+  // Directly pipe it down to your network diagnostics terminal
+  toTelnetClientSendLog(timeBuffer);
+
+
+}
 
 
 void toPanelSendDataLinkInitiation() {
@@ -589,10 +654,13 @@ void toPanelSendDataLinkInitiation() {
   // 1. Pass pointer down to be modified completely in-place (Stays a void!)
   utilFinalisePacket(txBuffer);
   
+
+
+
   // 2. Fire it straight out! No manual size calculation required at this layer.
   toPanelSendData(txBuffer);
 
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+
 }
 
 void toPanelSendDeviceReadyInitiation() {
@@ -610,7 +678,7 @@ void toPanelSendDeviceReadyInitiation() {
   // 2. Fire it straight out! No manual size calculation required at this layer.
   toPanelSendData(txBuffer);
 
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  
 }
 
 
@@ -649,7 +717,7 @@ void toPanelSendAuthChallenge() {
   toPanelSendData(txBuffer);
   
   // 6. Keep the sequence counter rolling for sequential tracking indexes
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  
 }
 
 
@@ -673,7 +741,7 @@ void toPanelRequestDirectoryPage() {
   // 2. Fire it straight out! No manual size calculation required at this layer.
   toPanelSendData(txBuffer);
   
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  
 }
 
 
@@ -698,7 +766,7 @@ void toPanelRequestZonePage() {
   toPanelSendData(txBuffer);
   
   // Advance the rolling sequence counter safely
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  
 }
 
 
@@ -723,7 +791,7 @@ void toPanelRequestSettingsPage() {
   toPanelSendData(txBuffer);
   
   // Increment the global sequence index counter
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  
 }
 
 
@@ -838,10 +906,6 @@ void toPanelSendData(const byte* txBuffer) {
       break;
 
 
-
-
-
- 
     case PANEL_RESP_SETTINGS_DATA_RECEIVED:
       if (currentSystemState == STATE_SYNC_SETTINGS) {
         
@@ -899,7 +963,7 @@ void toPanelSendData(const byte* txBuffer) {
 
     case PANEL_RESP_TIME_DATA_RECEIVED:
       if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
-        PanelDateTime currentPanelTime = parsePanelTimeResponse(buffer, length);
+        PanelDateTime currentPanelTime = fromPanelParseTimeResponse(buffer, length);
         int measuredDrift = utilCalculateClockDrift(currentPanelTime);
         if (measuredDrift > 1) {
           toPanelSendTimeUpdate();
@@ -1584,7 +1648,11 @@ int utilCalculateFrameSize(const byte* packet) {
 void utilFinalisePacket(byte* packet) {
   if (packet == NULL) return;
 
+
+  panelEngineAdvanceSequence();
   packet[2] = (byte)(globalHyypSequence & 0x0F);
+
+  
 
   // 1. Extract structural routing headers into efficient native 32-bit integers
   int msg_type     = packet[1];
@@ -1905,7 +1973,7 @@ ParsedAlarmEvent fromPanelParseTelemetryEvent(const byte* buffer) {
  * @param length         The total length of the received packet.
  * @return               A populated PanelDateTime struct containing the calendar values.
  */
-PanelDateTime parsePanelTimeResponse(const byte* incomingBuffer, int length) {
+PanelDateTime fromPanelParseTimeResponse(const byte* incomingBuffer, int length) {
   PanelDateTime panelClock = {0, 0, 0, 0, false};
 
   // 1. Safety check: Ensure it matches the 12-byte frame size of a panel clock response
@@ -1972,7 +2040,7 @@ void toPanelSendTimeSyncQuery() {
   toPanelSendData(txBuffer);
 
   // 5. Keep the sequence counter rolling for sequential tracking indexes
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  
 }
 
 
@@ -2027,45 +2095,38 @@ void toPanelSendTimeUpdate() {
   toPanelSendData(txBuffer);
 
   // 9. Keep the sequence counter rolling for sequential tracking indexes
-  globalHyypSequence = (byte)((globalHyypSequence + 1) & 0x0F);
+  
 }
 
 
 
 
-/**
- * Automatically manages background NTP synchronization.
- * Retries every 60 seconds until first sync, then shifts to every 60 minutes.
- */
+
 void utilSynchroniseClock() {
   unsigned long now = millis();
 
-  // Check if the designated interval has passed since our last network attempt
-  if (now - lastNtpAttemptTime >= ntpIntervalMs) {
-    lastNtpAttemptTime = now;
+  // 1. Guard Gate: Exit early if the designated interval has not passed yet
+  if (now - lastNtpAttemptTime < ntpIntervalMs) {
+    return;
+  }
+  lastNtpAttemptTime = now;
 
-    // Trigger a live background fetch from your WiFi NTP Client instance
-    if (timeClient.update()) {
-      
-      // 1. Extract the raw Unix Epoch seconds from the successful network hit
-      time_t epochTime = timeClient.getEpochTime();
-      
-      // 2. Inject this epoch directly into the ESP8266's internal system clock
-      struct timeval tv = { .tv_sec = epochTime, .tv_usec = 0 };
-      settimeofday(&tv, NULL);
 
-      // 3. Update our state machine variables based on success
-      if (!localClockHasFirstSync) {
-        localClockHasFirstSync = true;
-        ntpIntervalMs = 3600000; // Success! Shift the interval from 60 seconds to 60 minutes
-      }
-    } else {
-      // Fetch failed (e.g., temporary Wi-Fi or internet drop). 
-      // Leave localClockHasFirstSync false so it aggressively retries again in 60 seconds.
-    }
+  if (!timeClient.update()) {
+    return;
+  }
+
+  // 3. Extract and inject the raw Unix Epoch into the ESP8266's internal system clock
+  time_t epochTime = timeClient.getEpochTime();
+  struct timeval tv = { .tv_sec = epochTime, .tv_usec = 0 };
+  settimeofday(&tv, NULL);
+
+  // 4. Update state variables on first success (shifts retry from 60 seconds to 60 minutes)
+  if (!localClockHasFirstSync) {
+    localClockHasFirstSync = true;
+    ntpIntervalMs = 3600000; 
   }
 }
-
 
 
 
