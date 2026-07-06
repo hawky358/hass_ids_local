@@ -9,6 +9,8 @@
 #include <sys/time.h>
 #include <ArduinoJson.h>
 
+void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
+
 
 // --- CONFIGURATION ---
 const char* ssid     = "Hawk network";
@@ -84,6 +86,8 @@ enum PanelResponseType {
   PANEL_RESP_UNKNOWN_REJECTION,
 };
 
+
+
 struct ParsedAlarmEvent {
   int actionModifier;
   int rawPartitionByte;
@@ -109,7 +113,9 @@ enum SystemState {
   STATE_RUNNING_HEARTBEAT,
   STATE_SESSION_TEARDOWN,
   STATE_ACK_LOG,
-  STATE_AUTH_FAILED
+  STATE_AUTH_FAILED,
+  STATE_NEED_AUTH,
+  STATE_DEBUG_MODE,
 };
 
 
@@ -123,6 +129,8 @@ const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
 const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
 const int PANEL_RX_BUFFER_SIZE = 64;
 
+const unsigned long TRANSMIT_QUEUE_TIMEOUT = 40;
+const unsigned long AUTH_TIMEOUT = 200;
 byte rxBuffer[PANEL_RX_BUFFER_SIZE];
 int rxIndex = 0;
 
@@ -211,16 +219,16 @@ void loop() {
   fromTelnetProcessCommands();
 
 
-  static unsigned long lastLoopPrint = 0;
-  if (now - lastLoopPrint >= 2000) {
-    lastLoopPrint = now;
+  // static unsigned long lastLoopPrint = 0;
+  // if (now - lastLoopPrint >= 2000) {
+  //   lastLoopPrint = now;
     
-    // Print the raw numeric state and your critical transmission gate flag
-    String stateReport = "DIAG: Loop Active | current_state = " + String(currentSystemState);
-    stateReport += " | waitingForPanelResponse = " + String(waitingForPanelResponse ? "TRUE" : "FALSE");
+  //   // Print the raw numeric state and your critical transmission gate flag
+  //   String stateReport = "DIAG: Loop Active | current_state = " + String(currentSystemState);
+  //   stateReport += " | waitingForPanelResponse = " + String(waitingForPanelResponse ? "TRUE" : "FALSE");
     
-    toTelnetClientSendLog(stateReport);
-  }
+  //   toTelnetClientSendLog(stateReport);
+  // }
 
 
 
@@ -244,8 +252,61 @@ void fromTelnetProcessCommands() {
   // Command routing gate array
   if (terminalInput == "sync_time") {
     toTelnetClientSendLog("fromTELNET: Received command 'sync_time'. Dispatching time sync frame.");
-    //toPanelSendTimeUpdate(); // Bridges your new calendar integer payload straight to the bus!
+    toPanelSendTimeUpdate();
+    return;
   }
+  if (terminalInput == "send_auth") {
+    toTelnetClientSendLog("fromTELNET: Sending AUTH");
+    toPanelSendAuthChallenge();
+    return;
+  }
+
+  if (terminalInput == "debug_on") {
+    toTelnetClientSendLog("fromTELNET: Debugging Enabled.");
+    currentSystemState = STATE_DEBUG_MODE;
+    return;
+  }
+
+  if (terminalInput == "debug_off") {
+    toTelnetClientSendLog("fromTELNET: Debugging Disabled.");
+    currentSystemState = STATE_RUNNING_HEARTBEAT;
+    return;
+  }
+
+  if (terminalInput.startsWith("send_packet ")) {
+    // Slice out everything following the "send_packet " command word string index
+    String hexPayload = terminalInput.substring(12);
+    toTelnetClientSendLog("fromTELNET: Forwarding raw payload to bus injection processor...");
+    toPanelSendRawPacket(hexPayload);
+    return;
+  }  
+
+
+  if (terminalInput == "bypass_1") {
+    // Slice out everything following the "send_packet " command word string index
+    String hexPayload = terminalInput.substring(12);
+    toTelnetClientSendLog("Bypassing 1");
+    toPanelSendBypassCommand(1, true, "3580");
+    return;
+  }
+
+  if (terminalInput == "arm_1") {
+    // Slice out everything following the "send_packet " command word string index
+    String hexPayload = terminalInput.substring(12);
+    toTelnetClientSendLog("Arming");
+    toPanelSendArmCommand(1, true, 0, "3580");
+
+    return;
+  }  
+
+  if (terminalInput == "disarm_1") {
+    // Slice out everything following the "send_packet " command word string index
+    String hexPayload = terminalInput.substring(12);
+    toTelnetClientSendLog("Disarming");
+    toPanelSendArmCommand(1, false, 0, "3580");
+    return;
+  }  
+
 }
 
 
@@ -304,14 +365,6 @@ void initTimeSyncService() {
 
 }
 
-/**
- * Asynchronously checks for new terminal connections and maintains the active network socket.
- * Call this function continuously inside your main running loop execution area.
- */
-/**
- * Asynchronously checks for new terminal connections and maintains the active network socket.
- * Call this function continuously inside your main running loop execution area.
- */
 void utilMaintainTelnetServer() {
   // 1. Guard Gate: Only run if a new client is actively knocking on the network door
   if (!telnetServer.hasClient()) {
@@ -355,7 +408,7 @@ void panelEngineCheckInboundTraffic(unsigned long now) {
   
   // 3. Silent Line Timeout Check: Process data if the bus goes completely quiet for 5ms
   if (rxIndex > 0 && (now - lastByteReceivedTime > packetTimeoutMs)) {
-    utilLogRawPacket("<-- fromPANEL: ", rxBuffer);
+    utilLogRawPacket("<-- fromPANEL: ", rxBuffer, rxIndex);
     fromPanelProcessPacket(rxBuffer, rxIndex);
     rxIndex = 0; // Wipe the pointer index clear immediately for the next hardware frame capture
   }
@@ -405,6 +458,10 @@ void panelEngineStateMachine(unsigned long now) {
       toPanelSendLogAck();
       break;
       
+    case STATE_NEED_AUTH:
+      
+      break;
+
     case STATE_AUTH_FAILED:
       // Safety dead-end halting loop: Keep the transmitter completely frozen
       break;
@@ -683,13 +740,21 @@ void toPanelSendDeviceReadyInitiation() {
 
 
 
+void toPanelQueueAuthChallenge() {
+  toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to STATE_NEED_AUTH.");
+  panelEngineWaitForResponse();
+  currentSystemState = STATE_NEED_AUTH;
+  toPanelSendAuthChallenge();
+  panelEngineWaitForAuth();
+}
+
 
 
 
 
 void toPanelSendAuthChallenge() {
+
   byte txBuffer[PANEL_RX_BUFFER_SIZE];
-  
   // 1. Pack the exact framed Security Challenge 'SC' header layout
   txBuffer[0] = 0x53; // Start of Frame 'S'
   txBuffer[1] = 0x43; // Command Group Format 'C' (Security Challenge)
@@ -797,24 +862,20 @@ void toPanelRequestSettingsPage() {
 
 
 
-void toPanelSendData(const byte* txBuffer) {
-  
-  // 1. Safety Guard: Prevent empty or malformed executions
+
+
+
+void toPanelSendData(byte* txBuffer, int finalFrameSize) {
+
   if (txBuffer == NULL) return;
-  if (waitingForPanelResponse) return;
-  // 2. DYNAMIC PROTOCOL SIZING
-  // Call your short utility helper to calculate the exact transmission size
-  int finalFrameSize = utilCalculateFrameSize(txBuffer);
+  if (finalFrameSize < 0) {
+    finalFrameSize = utilCalculateFrameSize(txBuffer);
+  }
   if (finalFrameSize <= 0) return;
-  utilLogRawPacket("--> toPANEL: ", txBuffer);
-  // 3. HARDWARE INTERFACE WALL
-  // When you migrate to hardware UART later, this is still the ONLY line you change!
+  panelEngineWaitForResponse();
+
+  utilLogRawPacket("--> toPANEL: ", txBuffer, finalFrameSize);
   panelBusSerial.write(txBuffer, finalFrameSize);
-  //
-
-  // 4. AUTOMATED SOFTWARE BUS INTERLOCK
-  // Native gate tracking remains securely managed
-
 
   if (txBuffer[0] == 0x53) { 
     waitingForPanelResponse = true;
@@ -822,8 +883,55 @@ void toPanelSendData(const byte* txBuffer) {
   lastPacketSentTime = millis();
 }
 
+/**
+ * Accepts a raw space-separated hex string, parses it into an explicit byte array,
+ * and hands it over to the interlock transmission engine.
+ */
+void toPanelSendRawPacket(String hexString) {
+
+  hexString.trim();
+  if (hexString.length() == 0) return;
+
+  byte manualBuffer[PANEL_RX_BUFFER_SIZE];
+  int byteCount = 0;
+  
+  int spaceIndex = 0;
+  while (hexString.length() > 0 && byteCount < PANEL_RX_BUFFER_SIZE) {
+    spaceIndex = hexString.indexOf(' ');
+    String byteString = "";
+    
+    if (spaceIndex == -1) {
+      byteString = hexString; // Grab the final byte block
+      hexString = "";
+    } else {
+      byteString = hexString.substring(0, spaceIndex);
+      hexString = hexString.substring(spaceIndex + 1);
+      hexString.trim();
+    }
+    
+    manualBuffer[byteCount] = (byte)strtol(byteString.c_str(), NULL, 16);
+    byteCount++;
+  }
+  if (byteCount > 0) {
+    toPanelSendData(manualBuffer, byteCount);
+  }
+}
 
 
+
+
+
+
+void panelEngineWaitForResponse() {
+  unsigned long guardTimeout = millis();
+  while (waitingForPanelResponse) {
+    unsigned long now = millis();
+    panelEngineCheckInboundTraffic(now); 
+    if (now - guardTimeout > TRANSMIT_QUEUE_TIMEOUT) {
+      break; 
+    }
+  }
+}
 
 
 
@@ -1004,7 +1112,15 @@ void toPanelSendData(const byte* txBuffer) {
         
         toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to STATE_SYNC_DIRECTORY.");
       }
+
+      if (currentSystemState == STATE_NEED_AUTH) {
+        currentSystemState = STATE_RUNNING_HEARTBEAT;
+        waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
+
+      }
       break;
+      
+
 
 
     case PANEL_RESP_AUTH_REJECTED:
@@ -1214,7 +1330,7 @@ PanelDiscoveryInfo fromPanelParseDiscoveryResponse(const byte* buffer, int lengt
 
 
 
-
+//It seems like PIN isn't required
 bool preparePinSubmission(byte* packetBuffer, byte currentSequenceID, const char* pin) {
   // Ensure the sequence ID is strictly clamped between 0 and 15
 
@@ -1248,19 +1364,27 @@ bool preparePinSubmission(byte* packetBuffer, byte currentSequenceID, const char
 
 
 
-bool prepareAlarmCommand(byte* packetBuffer, byte currentSequenceID, int partitionNum, bool isArming, int profileNum, const char* rawPin) {
 
+
+/**
+ * Assembles and dispatches a Zone Bypass command to the panel motherboard.
+ */
+void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
+  if (rawPin == NULL) return;
+  toPanelQueueAuthChallenge();
+  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  memset(txBuffer, 0, sizeof(txBuffer));
 
   // --- Header Assembly ---
-  packetBuffer[0] = 0x53; // 'S'
-  packetBuffer[1] = 0x57; // 'W'
-
-  packetBuffer[3] = 0x0A; // Length 10
-  packetBuffer[4] = 0x41; // 'A'
-  packetBuffer[5] = 0x41; // 'A'
+  txBuffer[0] = 0x53; // Start of Frame 'S'
+  txBuffer[1] = 0x57; // Command Group Format 'W' (Write Request)
+  txBuffer[3] = 0x0A; // Data Length (Exactly 10 payload data bytes follow)
+  
+  // --- Zone Bypass Action Token ---
+  txBuffer[4] = 0x41; // 'A'
+  txBuffer[5] = 0x42; // 'B' (Bypass Allocation)
   
   // --- Dynamic PIN Scrambling Engine ---
-  // Create an internal 6-character buffer padded with '0'
   char paddedPin[6] = {'0', '0', '0', '0', '0', '0'};
   int rawLen = strlen(rawPin);
   for (int i = 0; i < 6; i++) {
@@ -1268,19 +1392,74 @@ bool prepareAlarmCommand(byte* packetBuffer, byte currentSequenceID, int partiti
   }
 
   // Apply the verified IDS x64 permutation matrix
-  packetBuffer[6]  = paddedPin[4]; // Output 0 <- Input 4
-  packetBuffer[7]  = paddedPin[2]; // Output 1 <- Input 2
-  packetBuffer[8]  = paddedPin[1]; // Output 2 <- Input 1
-  packetBuffer[9]  = paddedPin[5]; // Output 3 <- Input 5
-  packetBuffer[10] = paddedPin[3]; // Output 4 <- Input 3
-  packetBuffer[11] = paddedPin[0]; // Output 5 <- Input 0
+  txBuffer[6]  = paddedPin[4]; // Output 0 <- Input 4
+  txBuffer[7]  = paddedPin[2]; // Output 1 <- Input 2
+  txBuffer[8]  = paddedPin[1]; // Output 2 <- Input 1
+  txBuffer[9]  = paddedPin[5]; // Output 3 <- Input 5
+  txBuffer[10] = paddedPin[3]; // Output 4 <- Input 3
+  txBuffer[11] = paddedPin[0]; // Output 5 <- Input 0
+  
+  // --- Parameter 1: Target Zone Selection (0-indexed translation) ---
+  txBuffer[12] = (byte)((zoneNum - 1) & 0xFF);
+  
+  // --- Parameter 2: Bypass Operational State Flag ---
+  txBuffer[13] = setBypass ? 0x01 : 0x00;
+
+  // --- Finalize and Transmit ---
+  utilFinalisePacket(txBuffer);
+  toPanelSendData(txBuffer);
+}
+
+
+
+
+
+
+
+
+
+
+
+
+/**
+ * Assembles and dispatches an Arm/Disarm command to the panel motherboard.
+ */
+void toPanelSendArmCommand(int partitionNum, bool setArm, int profileNum, const char* rawPin) {
+  if (rawPin == NULL) return;
+  toPanelQueueAuthChallenge();
+  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  memset(txBuffer, 0, sizeof(txBuffer));
+
+  // --- Header Assembly ---
+  txBuffer[0] = 0x53; // Start of Frame 'S'
+  txBuffer[1] = 0x57; // Command Group Format 'W' (Write Request)
+  txBuffer[3] = 0x0A; // Data Length (Exactly 10 payload data bytes follow)
+  
+  // --- Arm/Disarm Action Token ---
+  txBuffer[4] = 0x41; // 'A'
+  txBuffer[5] = 0x41; // 'A'
+  
+  // --- Dynamic PIN Scrambling Engine ---
+  char paddedPin[6] = {'0', '0', '0', '0', '0', '0'};
+  int rawLen = strlen(rawPin);
+  for (int i = 0; i < 6; i++) {
+    if (i < rawLen) paddedPin[i] = rawPin[i];
+  }
+
+  // Apply the verified IDS x64 permutation matrix
+  txBuffer[6]  = paddedPin[4]; // Output 0 <- Input 4
+  txBuffer[7]  = paddedPin[2]; // Output 1 <- Input 2
+  txBuffer[8]  = paddedPin[1]; // Output 2 <- Input 1
+  txBuffer[9]  = paddedPin[5]; // Output 3 <- Input 5
+  txBuffer[10] = paddedPin[3]; // Output 4 <- Input 3
+  txBuffer[11] = paddedPin[0]; // Output 5 <- Input 0
   
   // --- Parameter 1: Partition Assignment (0-indexed) ---
-  packetBuffer[12] = (byte)((partitionNum - 1) & 0xFF);
+  txBuffer[12] = (byte)((partitionNum - 1) & 0xFF);
   
   // --- Parameter 2: Mode Byte Assembly ---
   byte modeByte = 0x00;
-  if (!isArming) {
+  if (!setArm) {
     modeByte = 0x00; 
   } else {
     if (profileNum == 1) {
@@ -1290,12 +1469,13 @@ bool prepareAlarmCommand(byte* packetBuffer, byte currentSequenceID, int partiti
       modeByte = (byte)((stayProfileOffset << 4) | 0x02);
     }
   }
-  packetBuffer[13] = modeByte;
+  txBuffer[13] = modeByte;
 
-
-  utilFinalisePacket(packetBuffer);
-  return true;
+  // --- Finalize and Transmit ---
+  utilFinalisePacket(txBuffer);
+  toPanelSendData(txBuffer);
 }
+
 
 
 
@@ -1320,20 +1500,40 @@ void toPanelSendLogAck() {
 
 
 
+
+/**
+ * Dispatches an explicit Authorization Request to the panel motherboard.
+ */
+void toPanelSendRequestAuth() {
+  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+
+  txBuffer[0] = 0x53; // Start of Frame 'S'
+  txBuffer[1] = 0x48; // Message Request Type 'H' (Handshake/Status)
+  txBuffer[3] = 0x02; // Payload Length (2 data bytes follow)
+  txBuffer[4] = 0x41; // ASCII 'A' (Authorization Request)
+  txBuffer[5] = 0x01; // Request parameter initializer bit
+
+  utilFinalisePacket(txBuffer);
+  toPanelSendData(txBuffer);
+}
+
+
+
+
+
+
+
+
 /**
  * Utility helper that assembles a beautifully formatted HEX trace row 
  * and streams it directly to the active Telnet client terminal interface.
  */
-void utilLogRawPacket(const String& direction, const byte* packet) {
-  if (packet == NULL || !telnetClient || !telnetClient.connected()) {
+void utilLogRawPacket(const String& direction, const byte* packet, int frameSize) {
+  if (packet == NULL || frameSize <= 0 || !telnetClient || !telnetClient.connected()) {
     return;
   }
 
-  // 1. Core structural anchor: find out the true size of the target packet
-  int frameSize = utilCalculateFrameSize(packet);
-  if (frameSize <= 0) return;
-
-  // 2. Build the visual payload logging row
+  // 1. Build the visual payload logging row
   String hexLog = direction; // Starts with your custom direction identifier
   
   for (int i = 0; i < frameSize; i++) {
@@ -1343,13 +1543,12 @@ void utilLogRawPacket(const String& direction, const byte* packet) {
     hexLog += String(packet[i], HEX) + " ";
   }
   
-  // 3. Make the hex rows uniform and uppercase for easier scanning
+  // 2. Make the hex rows uniform and uppercase for easier scanning
   hexLog.toUpperCase();
   
-  // 4. Stream the finalized text row straight out to your network port
+  // 3. Stream the finalized text row straight out to your network port
   toTelnetClientSendLog(hexLog);
 }
-
 
 
 
@@ -1548,31 +1747,48 @@ void utilGenerateChecksumSRDd(byte* packet) {
 }
 
 
+
+
+
 void utilGenerateChecksumWDT(byte* packet) {
   if (packet == NULL) return;
 
-  // 1. Extract variables into clean native integer trackers
-  int seq = packet[2];
-
-  // 2. DYNAMIC PROTOCOL SIZING
   int frameSize = utilCalculateFrameSize(packet);
-  
-  int eofIndex = frameSize - 1; // Maps to the absolute end of the frame container
-  int chkIndex = frameSize - 2; // Checksum 2 (chk) sits exactly 1 slot before EOF
-  int valIndex = frameSize - 3; // Checksum 1 (val) sits exactly 2 slots before EOF
+  int eofIndex = frameSize - 1; 
+  int chkIndex = frameSize - 2; 
+  int valIndex = frameSize - 3; 
 
-  // 3. PLACEHOLDER MATHEMATICAL CALCULATIONS
-  // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  // !!! WARNING: CHECKSUM MATH IS NOT REVERSE ENGINEERED FOR WDT PACKETS YET !!!
-  // !!! CURRENTLY INJECTING DUMMY 0x00 FIELDS FOR TESTING STUB ONLY !!!!!!!!!!!!
-  // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  byte val = 0x00; 
-  byte chk = 0x00; 
+  // 1. Accumulate the running additive sum for VAL
+  int totalSum = 0;
+  for (int i = 0; i < valIndex; i++) {
+    totalSum += packet[i];
+  }
+  byte val = (byte)(totalSum - 0x52);
 
-  // 4. In-Place Writing (Modifying the original buffer slots dynamically)
+
+  int weightedSum = 0;
+  for (int i = 1; i < valIndex; i++) {
+    int weight = valIndex - i;      // descending: valIndex-1, valIndex-2, ..., 1
+    weightedSum += packet[i] * weight;
+  }
+  // Optional additive constant for this message type.
+  // Verified against 7 real captures with CONST = 0x00 - no offset needed here.
+  // (Other message types you've decoded may require a nonzero CONST at this point.)
+  const int CHK_CONST_0x57 = 0x00;
+
+  int rawChecksum = weightedSum + CHK_CONST_0x57;
+
+  // Carry bit reinjection loop (one's-complement / mod-255 style end-around carry)
+  while (rawChecksum > 0xFF) {
+    rawChecksum = (rawChecksum & 0xFF) + (rawChecksum >> 8);
+  }
+  byte chk = (byte)(rawChecksum & 0xFF);
+
   packet[valIndex] = val;
   packet[chkIndex] = chk;
-  packet[eofIndex] = 0x64; // Trailer byte ('d') safely sealing the exact end of the frame
+
+  // 3. Seal the packet container
+  packet[eofIndex] = 0x64; 
 }
 
 
@@ -1622,7 +1838,7 @@ void utilGenerateChecksumSWDL(byte* packet) {
   int chkIndex = frameSize - 2; 
   int valIndex = frameSize - 3; 
 
-  // 3. 🚨 THE EXACT PROTOCOL LAWS FOR WRITE-ACK LOG PACKETS
+
   byte val = (0xE9 + seq) & 0xFF;        // 0xE9 + 4 = 0xED (100% Wire Match!)
   byte chk = (0x8F + (0x04 * seq)) & 0xFF; // 0x8F + 16 = 0x9F (100% Wire Match!)
 
@@ -1642,6 +1858,68 @@ int utilCalculateFrameSize(const byte* packet) {
 
   return totalFrameSize;
 }
+
+
+
+
+
+void utilGenerateChecksumSWA(byte* packet) {
+  if (packet == NULL) return;
+
+  int seq = packet[2];
+  int payloadLenWithCmds = packet[3];       // = 10 (MSG+CMD+8 data bytes)
+
+  int frameSize = utilCalculateFrameSize(packet);
+  int eofIndex = frameSize - 1;
+  int chkIndex = frameSize - 2;
+  int valIndex = frameSize - 3;
+
+  // --- VAL (unchanged) ---
+  int totalSum = 0;
+  for (int i = 0; i < valIndex; i++) {
+    totalSum += packet[i];
+  }
+  byte val = (byte)((totalSum - 0x51) & 0xFF);
+
+  // --- CHK ---
+  // Weighted sum now spans MSG + CMD + all DATA bytes (indices 4..13),
+  // NOT just the data portion. This matters because MSG/CMD can vary
+  // (e.g. 'A''B' vs 'A''A') and must be included, not folded into a constant.
+  int payloadScore = 0;
+  int scoreLen = payloadLenWithCmds;   // 10
+  for (int i = 0; i < scoreLen; i++) {
+    byte b = packet[4 + i];
+    int digit = b - 0x30;
+    int weight = scoreLen - i;
+    payloadScore += (digit * weight);
+  }
+
+  const int CHK_CONST = 0x38;   // updated - was wrong before because it absorbed CMD's contribution
+  const int SEQ_WEIGHT = 12;    // unchanged
+
+  int rawChecksum = payloadScore + CHK_CONST + (seq * SEQ_WEIGHT);
+
+  while (rawChecksum > 0xFF) {
+    rawChecksum = (rawChecksum & 0xFF) + (rawChecksum >> 8);
+  }
+  byte chk = (byte)rawChecksum;
+
+  packet[valIndex] = val;
+  packet[chkIndex] = chk;
+  packet[eofIndex] = 0x64;
+}
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -1711,11 +1989,19 @@ void utilFinalisePacket(byte* packet) {
     return;
   }
 
-  // Match Write Type 'W' (0x57) + 'D' (0x44) + 'T' (0x54) -> Date/Time Write Update
+  // Match Write Type 'W' (0x57) + 'D' (0x44) + 'L' (0x4C) -> Log Write Update
   if (msg_type == 0x57 && payload_type == 0x44 && payload_cmd == 0x4C) {
     utilGenerateChecksumSWDL(packet); // Routes safely to your placeholder stub!
     return;
   }
+
+  // Match Write Type 'W' (0x57) + 'A' (0x41) + ('A'|'B' | 'O') -> Arm or Bypass Write Update
+  if (msg_type == 0x57 && payload_type == 0x41 && (payload_cmd == 0x41 || payload_cmd == 0x42 || payload_cmd == 0x4F)) {
+    // Routes safely to your specialized verification finalizer stub!
+    utilGenerateChecksumSWA(packet); 
+    return;
+  }
+
 
 
   // ==========================================================================
@@ -2044,6 +2330,18 @@ void toPanelSendTimeSyncQuery() {
 }
 
 
+void panelEngineWaitForAuth() {
+  unsigned long guardTimeout = millis();
+  while (currentSystemState == STATE_NEED_AUTH) {
+    unsigned long now = millis();
+    panelEngineCheckInboundTraffic(now); 
+    if (now - guardTimeout > AUTH_TIMEOUT) {
+      currentSystemState = STATE_RUNNING_HEARTBEAT;
+      break; 
+    }
+  }
+}
+
 
 
 /**
@@ -2052,8 +2350,9 @@ void toPanelSendTimeSyncQuery() {
  * builds a 15-byte Time/Date Write packet, and dispatches it down the wire.
  */
 void toPanelSendTimeUpdate() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  toPanelQueueAuthChallenge();
 
+  byte txBuffer[PANEL_RX_BUFFER_SIZE];
   // 1. Fetch the raw time direct from the ESP's running background system clock
   time_t nowSeconds;
   time(&nowSeconds);
@@ -2089,6 +2388,9 @@ void toPanelSendTimeUpdate() {
 
   // 7. Attach mathematical checksum and trailing 0x64 markers
   // Modifies the original buffer slots completely in-place EXACTLY once!
+
+  
+
   utilFinalisePacket(txBuffer);
   
   // 8. Fire it straight out! Dynamic sizing ensures a perfect 15-byte hardware sweep.
@@ -2098,6 +2400,12 @@ void toPanelSendTimeUpdate() {
   
 }
 
+
+
+/**
+ * HARDCODED TROUBLESHOOTING TEST
+ * Dispatches an identical historical wire burst to verify panel line compliance.
+ */
 
 
 

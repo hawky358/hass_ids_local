@@ -28,7 +28,7 @@ String panelLine = "";
 String hyypLine = "";
 unsigned long lastPanelByteTime = 0;
 unsigned long lastHyypByteTime = 0;
-const unsigned long packetTimeoutMs = 5; // 5ms silence ends a packet
+const unsigned long packetTimeoutMs = 25; // 5ms silence ends a packet
 
 void setup() {
   pinMode(spyPanelTX, INPUT);
