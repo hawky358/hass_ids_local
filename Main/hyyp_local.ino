@@ -12,23 +12,49 @@
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
 
+
+/// convert Strings to char arrays and use strlcpy and snprintf, strcmp, etc. which will help with stack overflows and heap fragementation. Review all the code to see where I can implement this
+/// consider using scratchpad variable like char scratchpad[256]; for temporary storage of strings where possible. Alternatively these can be created in the function since they are destroyed cleanly when the function exits////
+/// just check whether they need to be used outside the function
+/// 
+/// Instead of having a function which returns a String, rather create a buffer in the calling function and you pass that buffer to the function which edits it in place///
+/// e./g. void buildPartitionStatusJson(const byte* incomingBuffer, char* outputBuffer, size_t bufferSize) {
+/// and call like:
+/// char jsonPayload[64]; 
+/// buildPartitionStatusJson(serialBuffer, jsonPayload, sizeof(jsonPayload));
+
+
+/// look at replacing all const with constexpr (This is a minor memory saving and can be done much later, the important thing is to avoid String. And instead use char with direct memory allocation and copying etc.)
+/// make sure that char needs to be []
+
+
 // --- CONFIGURATION ---
-const char* ssid     = "Hawk network";
-const char* password = "hawk-net";
-const char* otaName  = "IDS-Network-Spy";
-const int telnetPort = 23;
+constexpr char ssid[] = "Hawk network";
+constexpr char password[] = "hawk-net";
+constexpr char otaName[] = "IDS-Network-Spy";
+constexpr uint16_t telnetPort = 23;
 
 // MQTT Broker Configuration Settings
-const char* mqtt_server   = "19200_HA_BROKER_IP"; 
-const int mqtt_port       = 1883;                 
-const char* mqtt_user     = "your_mqtt_username";
-const char* mqtt_password = "your_mqtt_password";
+constexpr char mqtt_server[] = "19200_HA_BROKER_IP"; 
+constexpr uint16_t mqtt_port = 1883;                 
+constexpr char mqtt_user[] = "your_mqtt_username";
+constexpr char mqtt_password[] = "your_mqtt_password";
+
 
 // Target MQTT Publish Topics
-const char* topic_zone_state = "ids/alarm/zone_status";
-const char* topic_time_state = "ids/alarm/panel_time";
+constexpr char topic_alarm_state[] = "ids/alarm/alarm_status";
+constexpr char topic_alarm_event[] = "ids/alarm/alarm_event";
+
 
 // Maximum expected packet size configuration for the alarm bus
+
+constexpr char ntpServerName[] = "192.168.0.254"; 
+
+
+constexpr byte HARDWARE_AUTH_KEY[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
+
+
+
 
 
 
@@ -127,7 +153,8 @@ enum SystemState {
 
 const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
 const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
-const int PANEL_RX_BUFFER_SIZE = 64;
+constexpr int PANEL_RX_BUFFER_SIZE = 64;
+constexpr int PANEL_TX_BUFFER_SIZE = 64;
 
 const unsigned long TRANSMIT_QUEUE_TIMEOUT = 40;
 const unsigned long AUTH_TIMEOUT = 200;
@@ -187,7 +214,7 @@ const unsigned long heartbeatIntervalMs = 1000; // Drive bus check every 1 secon
 const unsigned long lockTimeoutMs = 100;
 // --- NTP SERVER CONFIGURATION ---
 // Standard South African geographic pool server for fast, low-latency network sync
-const char* ntpServerName = "192.168.0.254"; 
+
 
 // Create the background network listeners required by the library
 WiFiUDP ntpUDP;
@@ -596,7 +623,7 @@ void panelEngineHandleDiscovery(unsigned long now) {
 
 
 void toPanelSendDeviceInquiry() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   // Format the standard framed Device Inquiry 'Di' packet structure
   txBuffer[0] = 0x53; // Start of Frame 'S'
@@ -700,7 +727,7 @@ void utilLogCurrentSystemTime() {
 
 
 void toPanelSendDataLinkInitiation() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   txBuffer[0] = 0x53; // Start of Frame 'S'
   txBuffer[1] = 0x52; // Request Format 'R'
 
@@ -721,7 +748,7 @@ void toPanelSendDataLinkInitiation() {
 }
 
 void toPanelSendDeviceReadyInitiation() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   txBuffer[0] = 0x53; // Start of Frame 'S'
   txBuffer[1] = 0x52; // Request Format 'R'
 
@@ -754,7 +781,7 @@ void toPanelQueueAuthChallenge() {
 
 void toPanelSendAuthChallenge() {
 
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   // 1. Pack the exact framed Security Challenge 'SC' header layout
   txBuffer[0] = 0x53; // Start of Frame 'S'
   txBuffer[1] = 0x43; // Command Group Format 'C' (Security Challenge)
@@ -766,12 +793,13 @@ void toPanelSendAuthChallenge() {
   txBuffer[5] = 0x53; // 'S'
   
   // 3. Inject the observed 6-byte cryptographic key payload array
-  txBuffer[6] = 0x05;
-  txBuffer[7] = 0x03;
-  txBuffer[8] = 0x05;
-  txBuffer[9] = 0x02;
-  txBuffer[10] = 0x04;
-  txBuffer[11] = 0x01;
+  txBuffer[6] = HARDWARE_AUTH_KEY[0];
+  txBuffer[7] = HARDWARE_AUTH_KEY[1];
+  txBuffer[8] = HARDWARE_AUTH_KEY[2];
+  txBuffer[9] = HARDWARE_AUTH_KEY[3];
+  txBuffer[10] = HARDWARE_AUTH_KEY[4];
+  txBuffer[11] = HARDWARE_AUTH_KEY[5];
+  
   
   // 4. Attach mathematical checksum and trailing 0x64 markers
   // Pass the buffer and index of the last filled payload position (11)
@@ -789,7 +817,7 @@ void toPanelSendAuthChallenge() {
 
 
 void toPanelRequestDirectoryPage() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   txBuffer[0] = 0x53; // 'S'
   txBuffer[1] = 0x52; // 'R'
@@ -812,7 +840,7 @@ void toPanelRequestDirectoryPage() {
 
 
 void toPanelRequestZonePage() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   // Format the standard framed Directory Zones 'DZ' packet structure
   txBuffer[0] = 0x53; // Start of Frame 'S'
@@ -837,7 +865,7 @@ void toPanelRequestZonePage() {
 
 
 void toPanelRequestSettingsPage() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   // Format the standard framed Directory Settings 'Ds' packet structure
   txBuffer[0] = 0x53; // Start of Frame 'S'
@@ -892,11 +920,11 @@ void toPanelSendRawPacket(String hexString) {
   hexString.trim();
   if (hexString.length() == 0) return;
 
-  byte manualBuffer[PANEL_RX_BUFFER_SIZE];
+  byte rawTXBuffer[PANEL_TX_BUFFER_SIZE];
   int byteCount = 0;
   
   int spaceIndex = 0;
-  while (hexString.length() > 0 && byteCount < PANEL_RX_BUFFER_SIZE) {
+  while (hexString.length() > 0 && byteCount < PANEL_TX_BUFFER_SIZE) {
     spaceIndex = hexString.indexOf(' ');
     String byteString = "";
     
@@ -909,11 +937,11 @@ void toPanelSendRawPacket(String hexString) {
       hexString.trim();
     }
     
-    manualBuffer[byteCount] = (byte)strtol(byteString.c_str(), NULL, 16);
+    rawTXBuffer[byteCount] = (byte)strtol(byteString.c_str(), NULL, 16);
     byteCount++;
   }
   if (byteCount > 0) {
-    toPanelSendData(manualBuffer, byteCount);
+    toPanelSendData(rawTXBuffer, byteCount);
   }
 }
 
@@ -1372,7 +1400,7 @@ bool preparePinSubmission(byte* packetBuffer, byte currentSequenceID, const char
 void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
   if (rawPin == NULL) return;
   toPanelQueueAuthChallenge();
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   memset(txBuffer, 0, sizeof(txBuffer));
 
   // --- Header Assembly ---
@@ -1427,7 +1455,7 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
 void toPanelSendArmCommand(int partitionNum, bool setArm, int profileNum, const char* rawPin) {
   if (rawPin == NULL) return;
   toPanelQueueAuthChallenge();
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   memset(txBuffer, 0, sizeof(txBuffer));
 
   // --- Header Assembly ---
@@ -1484,7 +1512,7 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, int profileNum, const 
  * Tells the panel motherboard to officially acknowledge and advance the log index.
  */
 void toPanelSendLogAck() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
 
   txBuffer[0] = 0x53; // Start of Frame 'S'
   txBuffer[1] = 0x57; // 🚨 MESSAGE TYPE: 0x57 ('W') for Write/ACK!
@@ -1505,7 +1533,7 @@ void toPanelSendLogAck() {
  * Dispatches an explicit Authorization Request to the panel motherboard.
  */
 void toPanelSendRequestAuth() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
 
   txBuffer[0] = 0x53; // Start of Frame 'S'
   txBuffer[1] = 0x48; // Message Request Type 'H' (Handshake/Status)
@@ -2306,7 +2334,7 @@ bool utilIsIncomingPacketValid(const byte* packetBuffer, int totalLength) {
  * Automatically handles sizing and engages the software interlock gate.
  */
 void toPanelSendTimeSyncQuery() {
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
 
 
 
@@ -2352,7 +2380,7 @@ void panelEngineWaitForAuth() {
 void toPanelSendTimeUpdate() {
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[PANEL_RX_BUFFER_SIZE];
+  byte txBuffer[PANEL_TX_BUFFER_SIZE];
   // 1. Fetch the raw time direct from the ESP's running background system clock
   time_t nowSeconds;
   time(&nowSeconds);
