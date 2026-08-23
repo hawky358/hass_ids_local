@@ -70,7 +70,9 @@ WiFiClient telnetClient;     // Active client instance renamed to match your new
 
 
 
-
+// ============================================================================
+//  OUTBOUND PROTOCOL CONFIGURATION (PANEL -> ESP)
+// ============================================================================
 
 namespace PanelRxProtocol { //From panel
   
@@ -84,11 +86,12 @@ namespace PanelRxProtocol { //From panel
     constexpr int PayloadLengthOffset     = 3;    // Internal data stream block size indicator
     constexpr int CommandTypeOffset     = 4;    // Primary category marker ('D', 'A', etc.)
     constexpr int CommandCodeOffset       = 5;    // Specific action sub-token marker ('i', 'd', etc.)
+    constexpr int PayloadDataStartOffset = 6;
     constexpr int HeaderOverhead          = 7;    // SOF + Type + SEQ + LEN + VAL + CHK + EOF
   }
   
   
-  namespace DiscoveryFrame {
+  namespace DiscoverInitFrame {
     constexpr byte MsgType              = 0x52; // 'R' (Read Response)
     constexpr byte CommandType          = 0x44; // 'D'
     constexpr byte CommandCode          = 0x69; // 'i'
@@ -100,25 +103,26 @@ namespace PanelRxProtocol { //From panel
   
 
 
-  namespace DirectoryProfileFrame {
+  namespace DiscoverPartitionsFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Response)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x70; // 'p'
     constexpr int MaxFrameSize   = 17;   // Confirmed max size based on wire trace: 53 52 02 0A...
     
-    // TODO: Map out internal register offsets once wire traces are captured 🚨 INCOMPLETE PROTOCOL DEFINITION:
+    // TODO: Map out internal register offsets once wire traces are captured  INCOMPLETE PROTOCOL DEFINITION:
   }
 
-  namespace DirectorySettingsFrame {
+  namespace DiscoverStayProfilesFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Response)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x73; // 's'
+    constexpr int NameTextLen     = 12;   // Fixed length of the text string slot
     constexpr int MaxFrameSize   = 17;   // Confirmed max size based on wire trace
     
-    // TODO: Map out internal register offsets once wire traces are captured 🚨 INCOMPLETE PROTOCOL DEFINITION:
+    // TODO: Map out internal register offsets once wire traces are captured INCOMPLETE PROTOCOL DEFINITION:
   }
 
-  namespace DirectoryZoneFrame {
+  namespace DiscoverZonesFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Response)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x5A; // 'Z'
@@ -129,24 +133,13 @@ namespace PanelRxProtocol { //From panel
   }
 
 
-  // 📡 HANDSHAKE GENERAL ACKNOWLEDGMENTS ('SH')
-  namespace HandshakeStatusFrame {
-    constexpr byte MsgType                 = 0x48; // 'H' (Handshake Status)
-    constexpr byte CommandType             = 0x41; // 'A' (Acknowledgment Category)
-    constexpr byte CommandCodeAuthSuccess  = 0x01; // Security token accepted pass
-    constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success
-    
-    constexpr int MaxFrameSize             = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
-  }
 
-
-
-  namespace DataLinkFrame {
+  namespace DiscoverLogFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Response)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x4C; // 'L'
     
-    // 🚀 STRUCTURAL PAYLOAD BOUNDARY RULES
+
     constexpr byte EmptyLength   = 0x03; // Size marker when line is a flat idle pulse
     constexpr int MaxFrameSize   = 64;   // Safe max buffer limit for dense event drops //TBC
 
@@ -156,7 +149,7 @@ namespace PanelRxProtocol { //From panel
 
   }
   // 📡 DEVICE READY / KEEP-ALIVE CONFIRMATIONS ('SH' + 'N')
-  namespace DeviceReadyIdleFrame {
+  namespace DiscoverReportsNoneFrame {
     constexpr byte MsgType       = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType   = 0x4E; // 'N' (Device Ready Category)
     constexpr byte CommandCode   = 0x05; // Ready confirmation parameter bit
@@ -164,19 +157,33 @@ namespace PanelRxProtocol { //From panel
   }
 
 
-  namespace DeviceReadyResponseFrame {
+  namespace DiscoverReportsAvailableFrame {
     constexpr byte MsgType         = 0x72; // 'r' (Lowercase 'r' identifies hardware specs)
     constexpr byte CommandType     = 0x44; // 'D'
-    constexpr byte CommandCode       = 0x52; // 'R' (Device Ready Response)
-    constexpr int MaxFrameSize       = 25;   // Rigid 25-byte wire size limit (7 overhead + 18 payload)
+    constexpr byte CommandCode     = 0x52; // 'R' (Reports)
+    constexpr int MaxFrameSize     = 25;   // Rigid 25-byte wire size limit (7 overhead + 18 payload)
     
-    // 🚀 RAW DATA BOUNDARIES
+
     constexpr int PayloadStartOffset = 6;    // Index where the 16 static profile bytes begin
     constexpr int PayloadTotalBytes  = 16;   // Total block length of the unverified data
 //🚨 INCOMPLETE PROTOCOL DEFINITION:
 
   }
 
+
+
+
+  // You can cleanly add other frames to the same file later without making new global namespaces!
+  namespace DiscoverTimeFrame {
+    constexpr byte MsgType       = 0x52; // 'R' (Read Response)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x64; // 'd'
+    constexpr int YearOffset       = 6;
+    constexpr int MonthOffset      = 7;
+    constexpr int DayOffset        = 8;
+    constexpr int MinuteOffset     = 9;
+    constexpr int MaxFrameSize     = 12;
+  }
 
 
 
@@ -194,17 +201,17 @@ namespace PanelRxProtocol { //From panel
 
 
 
-  // You can cleanly add other frames to the same file later without making new global namespaces!
-  namespace TimeFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Response)
-    constexpr byte CommandType = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x64; // 'd'
-    constexpr int YearOffset       = 6;
-    constexpr int MonthOffset      = 7;
-    constexpr int DayOffset        = 8;
-    constexpr int MinuteOffset     = 9;
-    constexpr int MaxFrameSize     = 12;
+  // 📡 HANDSHAKE GENERAL ACKNOWLEDGMENTS ('SH')
+  namespace HandshakeStatusFrame {
+    constexpr byte MsgType                 = 0x48; // 'H' (Handshake Status)
+    constexpr byte CommandType             = 0x41; // 'A' (Acknowledgment Category)
+    constexpr byte CommandCodeAuthSuccess  = 0x01; // Security token accepted pass
+    constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success
+    
+    constexpr int MaxFrameSize             = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
   }
+
+
 
 }
 
@@ -212,14 +219,8 @@ namespace PanelRxProtocol { //From panel
 
 
 
-
-
-
-
-
-
 // ============================================================================
-// 📤 OUTBOUND PROTOCOL CONFIGURATION (GATEWAY -> PANEL)
+//  OUTBOUND PROTOCOL CONFIGURATION (ESP -> PANEL)
 // ============================================================================
 namespace PanelTxProtocol {
   
@@ -237,7 +238,7 @@ namespace PanelTxProtocol {
     constexpr int HeaderOverhead          = 7;    // SOF + Type + SEQ + LEN + VAL + CHK + 0x64
   }
   
-  namespace DeviceInquiryFrame {
+  namespace DiscoverInitFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Request)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x69; // 'i'
@@ -246,7 +247,38 @@ namespace PanelTxProtocol {
   }
 
 
-  namespace DataLinkInitiationFrame {
+  namespace DiscoverPartitionsFrame {
+    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x70; // 'p'
+    constexpr byte PayloadLength = 0x03; // 2 token bytes + 1 page index byte = 3 payload bytes
+    constexpr byte PartitionCount = 8;
+    constexpr int PageIndexOffset = 6;   // Index where the target block page byte is injected
+    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + p + Index + VAL + CHK + 'd'
+  }
+
+
+  namespace DiscoverStayProfilesFrame {
+    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x73; // 's'
+    constexpr byte PayloadLength = 0x03; // 2 token bytes + 1 settings index byte = 3 payload bytes
+    constexpr byte StayProfileCount = 8;  
+    constexpr int PageIndexOffset = 6;   // Index where the target settings page byte is injected
+    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + s + Index + VAL + CHK + 'd'
+  }
+
+  namespace DiscoverZonesFrame {
+    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x5A; // 'Z'
+    constexpr byte PayloadLength = 0x03;
+    constexpr byte ZoneCount     = 64;
+    constexpr int PageIndexOffset = 6;   
+    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + Z + Index + VAL + CHK + 'd'
+  }
+
+  namespace DiscoverLogFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Request)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x4C; // 'L'
@@ -254,15 +286,36 @@ namespace PanelTxProtocol {
     constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + L + VAL + CHK + 'd'
   }
 
-
-
-  namespace DeviceReadyInitiationFrame {
+  namespace DiscoverReportsFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Request)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x52; // 'R'
     constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
     constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + R + VAL + CHK + 'd'
   }
+
+
+
+    // 📡 BOOT ATTACHMENT SWEEP: SYSTEM IDENTITY SERIAL / NOTIFICATION QUERY
+  namespace DiscoverXXXFrame {            //send_frame 53 52 0F 02 53 4E 05 D2 64
+
+    constexpr byte MsgType       = 0x52; // 'R'
+    constexpr byte CommandType   = 0x53; // 'S' 
+    constexpr byte CommandCode   = 0x4E; // 'N'
+    constexpr int PayloadLength  = 2;    // Rigid 2-byte empty parameters header
+  }
+
+
+
+  // ⏰ DATE/CLOCK TIME SYNC QUERY ('R' + 'D' + 'd')
+  namespace DiscoverTimeFrame {
+    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x64; // 'd'
+    constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
+    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + d + VAL + CHK + 'd'
+  }
+
 
 
   namespace AuthChallengeFrame {
@@ -276,54 +329,6 @@ namespace PanelTxProtocol {
   }
 
 
-
-  namespace DirectoryPageRequestFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x70; // 'p'
-    constexpr byte PayloadLength = 0x03; // 2 token bytes + 1 page index byte = 3 payload bytes
-    constexpr int PageIndexOffset = 6;   // Index where the target block page byte is injected
-    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + p + Index + VAL + CHK + 'd'
-  }
-
-
-
-
-
-  namespace ZonePageRequestFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x5A; // 'Z'
-    constexpr byte PayloadLength = 0x03;
-    constexpr int PageIndexOffset = 6;   
-    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + Z + Index + VAL + CHK + 'd'
-  }
-
-
-
-  namespace SettingsPageRequestFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x73; // 's'
-    constexpr byte PayloadLength = 0x03; // 2 token bytes + 1 settings index byte = 3 payload bytes
-    
-    constexpr int PageIndexOffset = 6;   // Index where the target settings page byte is injected
-    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + s + Index + VAL + CHK + 'd'
-  }
-
-
-
-  // ⏰ DATE/CLOCK TIME SYNC QUERY ('R' + 'D' + 'd')
-  namespace TimeSyncQueryFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x64; // 'd'
-    constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + d + VAL + CHK + 'd'
-  }
-
-
-  // ⏰ DATE/CLOCK TIME UPDATE WRITE ('W' + 'D' + 'T')
   namespace TimeUpdateWriteFrame {
     constexpr byte MsgType       = 0x57; // 'W' (Write Request)
     constexpr byte CommandType   = 0x44; // 'D'
@@ -361,6 +366,17 @@ namespace PanelTxProtocol {
   }
 
 
+  // 🔐 HANDSHAKE ACK: Clears a pending report event from the panel buffer
+  namespace ReportAckFrame {
+    constexpr byte MsgType       = 0x48; // 'H'
+    constexpr byte CommandType   = 0x41; // 'A'
+    constexpr byte CommandCode   = 0x02; // Clear/Acknowledge event parameter
+    constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
+    constexpr int TotalFrameSize  = 9;    // S + H + SEQ + LEN + A + 02 + VAL + CHK + 'd'
+  }
+
+ 
+
   namespace RequestAuthFrame {
     constexpr byte MsgType       = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType   = 0x41; // 'A' (Authorization Category)
@@ -380,18 +396,8 @@ namespace PanelTxProtocol {
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
     constexpr int ZoneOffset        = 12;   // Index for the zone target parameter byte
     constexpr int ActionOffset      = 13;   // Index for the bypass true/false execution flag
-    
     constexpr int TotalFrameSize    = 17;   // S + W + SEQ + LEN + A + B + 6 PIN + Zone + Action + VAL + CHK + 'd'
   }
-
-
-
-
-
-
-
-
-
 
 
 }
@@ -401,15 +407,66 @@ namespace PanelTxProtocol {
 
 
 
+struct ZoneStatus {
+  uint32_t zoneID;
+  uint8_t zoneNumber;
+  bool isBypassed;
+  bool isViolated;
+  bool isTampered;
+  bool isStayBypassed;
+  bool isTriggered;
+  char zoneName[PanelRxProtocol::DiscoverZonesFrame::NameTextLen + 1];
+};
 
 
-struct PanelDiscoveryInfo {
-  byte sequenceNumber;
-  byte dataLength;
+
+struct PartitionStatus {
+  uint32_t partitionID;
+  uint32_t stayProfileIDs[8];
+  uint32_t zoneIDs[64];
+  uint8_t partitionNumber;
+  bool hasPin;
+  bool isAlarming;
+  bool isArmed;
+  bool isStayArmed;
+  char stayArmedName[PanelRxProtocol::DiscoverStayProfilesFrame::NameTextLen + 1];
+};
+
+
+
+
+
+
+
+struct AlarmPanelStatus {
+  //PanelDateTime systemClock;
+  ZoneStatus zones[65];
+  PartitionStatus partitions[9];
+};
+
+AlarmPanelStatus currentPanelStatus;
+
+
+
+// end of current status structures
+
+
+
+
+
+
+
+
+
+struct DiscoverInitData {
   byte statusByte;          
   char modelProfileCode[9]; 
 };
 
+struct DiscoverPartitionsData {
+  int partitionNumber;        // 1-indexed human partition number (e.g., Partition 1, Partition 2)
+  bool zoneAllocation[65];    // 65-slot array where zoneAllocation[1] corresponds exactly to Zone 1
+};
 
 
 
@@ -423,18 +480,9 @@ struct PanelDateTime {
 
 
 
-
-
-struct PanelDirectoryPage {
-  int pageIndex;
-  int sequenceNumber;
-  int rawLength;
-  byte payloadBytes[8];
-  String hexVisualization;
+struct DiscoverReportsAvailableData {
+  byte reportPayload[16]; // The 16 raw asynchronous event data bytes (Indices 6 to 21)
 };
-
-
-
 
 
 struct ParsedAlarmEvent {
@@ -442,14 +490,13 @@ struct ParsedAlarmEvent {
   int rawPartitionByte;
   int partitionId;
   int stayProfileNum;
-  int familyAnchor;
+  int familyCode;
   int parameter;
   String partitionName;
   String familyName;
   String actionName;
   String fullSummary;
 };
-
 
 
 
@@ -462,33 +509,42 @@ enum SystemState {
   STATE_RUNNING_HEARTBEAT,
   STATE_SESSION_TEARDOWN,
   STATE_ACK_LOG,
+  STATE_ACK_REPORT,
   STATE_AUTH_FAILED,
   STATE_NEED_AUTH,
   STATE_DEBUG_MODE,
 };
 
 
+
+
 enum PanelResponseType {
+
+  PANEL_RESP_DISCOVER_INIT_RECEIVED,          // 44 69 ('D''i') response -> Populates DiscoverInitData
+  PANEL_RESP_DISCOVER_PARTITIONS_RECEIVED,    // 44 70 ('D''p') response -> Populates DiscoverPartitionsData
+  PANEL_RESP_DISCOVER_STAY_PROFILES_RECEIVED, // 44 73 ('D''s') response -> Populates DiscoverStayProfilesData
+  PANEL_RESP_DISCOVER_ZONES_RECEIVED,         // 44 5A ('D''Z') response -> Populates DiscoverZonesData
+  PANEL_RESP_DISCOVER_TIME_RECEIVED,          // 44 64 ('D''d') response -> Populates DiscoverTimeData
+  
+
+  PANEL_RESP_DISCOVER_REPORTS_NONE,           // 4E 05 ('N', 0x05) response
+  PANEL_RESP_DISCOVER_REPORTS_AVAILABLE,
+  PANEL_RESP_STATUS_NORMAL,                   // 44 4C 00 ('D''L', 0x00) response
+  PANEL_RESP_STATUS_ALERT_EVENT,              // 44 4C ('D''L') with zone flags
+  PANEL_RESP_ZONE_STATUS_RECEIVED,            // 53 55 ('S''U') response (Zone Update)
+  PANEL_RESP_PARTITION_STATUS_RECEIVED,       // 53 50 ('S''P') response (Partition Update)
+  
+  // 🔐 SECURITY EXECUTION ACTION STATES
+  PANEL_RESP_AUTH_SUCCESS,                    // 41 01 ('A', 0x01) response
+  PANEL_RESP_AUTH_REJECTED,                   // 41 ('A') [other] response
+  PANEL_RESP_LOG_ACK_SUCCESS,                 // 57 44 4C ('W''D''L') response
+  PANEL_RESP_STATUS_MALFORMED,
+  PANEL_RESP_UNKNOWN_REJECTION,
+
   PANEL_RESP_INVALID_OR_CORRUPT,
   PANEL_RESP_UNKNOWN_TYPE,
-  PANEL_RESP_PANEL_FOUND,         // 44 69 response
-  PANEL_RESP_STATUS_NORMAL,       // 44 4C 00 response
-  PANEL_RESP_STATUS_ALERT_EVENT,  // 44 4C with zone flags
-  PANEL_RESP_NO_EVENTS_PENDING,   // 4E 05 response
-  PANEL_RESP_TIME_DATA_RECEIVED,  // 44 64 response
-  PANEL_RESP_ZONE_STATUS_RECEIVED,// 53 55 response (SU)
-  PANEL_RESP_PARTITION_STATUS_RECEIVED,// 53 50 response 
-  PANEL_RESP_SETTINGS_DATA_RECEIVED, // 44 73 response
-  PANEL_RESP_DIRECTORY_DATA_RECEIVED, // 44 70 response
-  PANEL_RESP_ZONE_TEXT_RECEIVED,  // 44 5A response
-  PANEL_RESP_AUTH_SUCCESS,        // 41 01 response
-  PANEL_RESP_AUTH_REJECTED,       // 41 [other] response
-  PANEL_RESP_STATUS_MALFORMED,
-  PANEL_RESP_LOG_ACK_SUCCESS,
-  PANEL_RESP_UNKNOWN_REJECTION,
-  PANEL_RESP_DEVICE_PROFILE_RECEIVED,
+  
 };
-
 
 
 
@@ -498,7 +554,8 @@ enum PanelResponseType {
 // ====================================================================
 // 2. GLOBAL VARIABLES & CONFIGURATION
 // ====================================================================
-
+// Red is VCC
+// Yellow is GND
 const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
 const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
 constexpr int PANEL_RX_BUFFER_SIZE = 64;
@@ -509,9 +566,13 @@ const unsigned long AUTH_TIMEOUT = 200;
 byte rxBuffer[PANEL_RX_BUFFER_SIZE];
 int rxIndex = 0;
 
+
+constexpr long MAX_CLOCK_DRIFT_SECONDS = 60;
+
+
 // Global Sequence Tracking Variables
 byte globalHyypSequence = 0x00;     // Counter loops continuously from 0x00 to 0x0F
-bool sendDeviceReadyNext = false;   // Alternates between Data Link (false) and Device Ready (true)
+bool sendDeviceReadyNext = false;   // Alternates between DL and DR
 // Global Panel Tracking Variables
 byte globalPanelSequence = 0x00;    // Stores the last verified Sequence ID sent by the panel
 bool isPanelSynchronized = false;   // Flags if the panel's index matches our math loop rule
@@ -536,12 +597,14 @@ bool zonePageSyncComplete  = false; // Explicitly tracks DZ zone text loop compl
 
 // Global timing anchor variable to keep track of when we last polled the panel clock
 unsigned long lastPanelClockCheckTime = 0;
-constexpr unsigned long panelClockCheckIntervalMs = 5*60000;
+unsigned long panelClockCheckIntervalMs = 60000;
 
 
 
 // State Flag: Has the ESP successfully fetched internet time at least once since boot?
 bool localClockHasFirstSync = false; 
+bool panelClockRequiresSync = false;
+
 
 // Timing trackers for our background sync schedules
 unsigned long lastNtpAttemptTime = 0;
@@ -651,13 +714,13 @@ void panelEngineStateMachine(unsigned long now) {
 
     case STATE_SYNC_DIRECTORY:
       // CORRECTED INITIALIZATION STEP: Drive the multi-page Dp directory sync
-      panelEngineHandleDirectorySync();
+      panelEngineHandlePartitionSync();
       break;
 
 
     case STATE_SYNC_SETTINGS:
       // CORRECTED INITIALIZATION STEP: Drive the multi-page Ds settings sync (Pages 0-3)
-      panelEngineHandleSettingsSync();
+      panelEngineHandleStayProfileSync();
       break;
 
     case STATE_SYNC_ZONES:
@@ -665,8 +728,8 @@ void panelEngineStateMachine(unsigned long now) {
       break;
 
     case STATE_RUNNING_HEARTBEAT:
-      panelEngineUpdateTimeSyncSchedule();
       panelEngineHandleHeartbeat(now);
+      panelEngineManageTimeSync();
       break;
 
     case STATE_SESSION_TEARDOWN:
@@ -675,6 +738,11 @@ void panelEngineStateMachine(unsigned long now) {
     
     case STATE_ACK_LOG:
       toPanelSendLogAck();
+      break;
+
+    case STATE_ACK_REPORT:
+      toPanelSendReportAck();
+
       break;
       
     case STATE_NEED_AUTH:
@@ -695,21 +763,28 @@ void panelEngineStateMachine(unsigned long now) {
 
 
 
-void panelEngineUpdateTimeSyncSchedule() {
+void panelEngineManageTimeSync() {
   unsigned long now = millis();
+
 
   if (!localClockHasFirstSync) {
     return;
   }
 
-  if (waitingForPanelResponse) {
+  if (panelClockRequiresSync) {
+    toPanelSendTimeUpdate();
+    panelClockRequiresSync = false;
     return;
   }
 
-  if (now - lastPanelClockCheckTime >= panelClockCheckIntervalMs) {
-    lastPanelClockCheckTime = now;
-    toPanelSendTimeSyncQuery();
+
+  if (now - lastPanelClockCheckTime <= panelClockCheckIntervalMs) {
+    return;
   }
+
+  lastPanelClockCheckTime = now;
+  toPanelSendTimeSyncQuery();
+
 }
 
 
@@ -776,7 +851,7 @@ void panelEngineHandleZoneSync() {
 
 
 
-void panelEngineHandleDirectorySync() {
+void panelEngineHandlePartitionSync() {
   if (directoryPageSyncComplete) {
     currentSystemState = STATE_SYNC_SETTINGS; 
     syncBlockPageIndex = 0x00; // Reset pointer cleanly for the next sync phase
@@ -790,11 +865,11 @@ void panelEngineHandleDirectorySync() {
 
 
 
-void panelEngineHandleSettingsSync() {
+void panelEngineHandleStayProfileSync() {
   if (settingsPageSyncComplete) {
     currentSystemState = STATE_SYNC_ZONES; 
     syncBlockPageIndex = 0x00; 
-    toTelnetClientSendLog("BOOT ENGINE: Settings Sync Complete (Pages 0-3 processed). Moving to STATE_SYNC_ZONES.");
+    toTelnetClientSendLog("BOOT ENGINE: Stay Profile Sync Complete (Pages 0-3 processed). Moving to STATE_SYNC_ZONES.");
     return;
   }
   if (waitingForPanelResponse) return;
@@ -808,12 +883,12 @@ void panelEngineHandleHeartbeat(unsigned long now) {
     lastHeartbeatTime = now;
 
     if (!sendDeviceReadyNext) {
-      toPanelSendDataLinkInitiation();   // Call DL sender function
+      toPanelSendDiscoverLog();   // Call DL sender function
       sendDeviceReadyNext = true;        // Toggle gate for the next cycle
       return;
     }
     if (sendDeviceReadyNext) {
-      toPanelSendDeviceReadyInitiation(); // Call DR sender function
+      toPanelSendDiscoverReports(); // Call DR sender function
       sendDeviceReadyNext = false;       // Toggle gate for the next cycle
       return;
     }
@@ -911,81 +986,40 @@ void panelEngineWaitForAuth() {
   PanelResponseType responseType = fromPanelDecodeResponse(buffer, length);
   
   switch (responseType) {
-    case PANEL_RESP_PANEL_FOUND:
+    case PANEL_RESP_DISCOVER_INIT_RECEIVED:{
       if (currentSystemState == STATE_BOOT_DISCOVERY) {
         
-        // 1. Pass the raw buffer through our new stateless data parser
-        PanelDiscoveryInfo discoveryData = fromPanelParseDiscoveryResponse(buffer, length);
-        
-        // 2. Advance the state machine engine to the initialization handshake layer
+        DiscoverInitData discoveryData = fromPanelParseDiscoveryResponse(buffer, length);
         currentSystemState = STATE_INITIAL_AUTH;      
-        // 4. Release our transmission lock flag so we can immediately talk back!
         waitingForPanelResponse = false; 
         
-        // Prefix-compliant outbound network logs replace noisy macro blocks and double-writes
         toTelnetClientSendLog("fromPANEL: 18-byte 'Di' hardware profile frame ingested successfully!");
         toTelnetClientSendLog("fromPANEL: State promoted -> STATE_INITIAL_AUTH. Engine unlocked.");
 
       }
       break;
-      
-    case PANEL_RESP_STATUS_NORMAL:
-      break;
+    }
 
-
-    case PANEL_RESP_NO_EVENTS_PENDING:
-      break;
-
-    case PANEL_RESP_STATUS_ALERT_EVENT:
-      if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
+    case PANEL_RESP_DISCOVER_PARTITIONS_RECEIVED:{
+      if (currentSystemState == STATE_SYNC_DIRECTORY) {
         
-        ParsedAlarmEvent currentEvent = fromPanelParseTelemetryEvent(buffer);    
-        String jsonOutput = utilGenerateTelemetryJson(buffer, currentEvent);
+        // 1. Execute the stateless data-stripping parser
+        DiscoverPartitionsData directoryData = fromPanelParseDiscoverPartitions(buffer, syncBlockPageIndex);
         
- 
-        toTelnetClientSendLog("fromPANEL: [EVENT] " + currentEvent.fullSummary);
-        toTelnetClientSendLog("JSON STREAM: " + jsonOutput);
-        currentSystemState =  STATE_ACK_LOG;
-        // 4. AUTOMATED BUS GATEWAY INTERLOCK RELEASE
-        waitingForPanelResponse = false; 
-      }
-      break;
-
-
-    case PANEL_RESP_ZONE_TEXT_RECEIVED:
-      if (currentSystemState == STATE_SYNC_ZONES) {
-        
-        // 1. STATE ALIGNMENT CHECK: Extract the current active zone index page number
-        int activeZoneIndex = syncBlockPageIndex;
-        
-        // 2. Parse the string payload out of indices 7 through 18 of the 22-byte buffer
-        char textBuffer[13];
-        for (int i = 0; i < 12; i++) {
-          textBuffer[i] = (char)buffer[7 + i];
-        }
-        textBuffer[12] = '\0'; // Append null terminator safely
-        String zoneLabel = String(textBuffer);
-        zoneLabel.trim(); // Clean trailing spaces off the label
-        
-        // 3. Stream the parsed label directly out to your web client terminal
-        toTelnetClientSendLog("fromPANEL: Zone " + String(activeZoneIndex) + " Label: \"" + zoneLabel + "\"");
-
-        // TODO: Save 'zoneLabel' directly into your permanent array slot at location 'activeZoneIndex'
-
-        // 4. Flat Sequential Advancement Ladder (Cycles from 0x00 up to 0x3F)
-        if (syncBlockPageIndex < 0x3F) {
-          syncBlockPageIndex++; // Step forward to request the next zone index page on the next loop turn
+        // 3. Synchronous Page Advancement Ladder
+        if (syncBlockPageIndex < (PanelTxProtocol::DiscoverPartitionsFrame::PartitionCount - 1)) {
+          syncBlockPageIndex++; // Step forward to request the next index configuration page
         } else {
-          zonePageSyncComplete = true; // All 64 pages loaded, flag completion for the next manager turn
+          directoryPageSyncComplete = true; // Flag phase completion on the next manager pass
         }
 
-        // 5. Release transmission lock flag to trigger the next outbound lane pass
+        // 4. Release transmission lock flag to trigger the next outbound lane pass
         waitingForPanelResponse = false; 
       }
       break;
-
-
-    case PANEL_RESP_SETTINGS_DATA_RECEIVED:
+    }
+      
+    case PANEL_RESP_DISCOVER_STAY_PROFILES_RECEIVED:{
       if (currentSystemState == STATE_SYNC_SETTINGS) {
         
         // 1. STATE ALIGNMENT CHECK: Isolate the current active page index target
@@ -1003,7 +1037,7 @@ void panelEngineWaitForAuth() {
                                                   " | Payload Array: [ " + String(hexBuffer) + "]");
 
         // 4. Flat Sequential Advancement Ladder (Cycles from 0x00 up to 0x03)
-        if (syncBlockPageIndex < 0x03) {
+        if (syncBlockPageIndex < (PanelTxProtocol::DiscoverStayProfilesFrame::StayProfileCount - 1)) {
           syncBlockPageIndex++; // Step forward to request the next settings index page next turn
           toPanelSendAuthChallenge();
         } else {
@@ -1014,42 +1048,90 @@ void panelEngineWaitForAuth() {
         waitingForPanelResponse = false; 
       }
       break;
+    }
 
-
-    case PANEL_RESP_DIRECTORY_DATA_RECEIVED:
-      if (currentSystemState == STATE_SYNC_DIRECTORY) {
-        
-        // 1. Execute the stateless data-stripping parser
-        PanelDirectoryPage directoryData = fromPanelParseDirectoryPage(buffer, length, syncBlockPageIndex);
-        
-        // 2. Stream the flat database verification frame directly out to your web client terminal
-        toTelnetClientSendLog("fromPANEL: Ingested Dp Page Index " + String(directoryData.pageIndex) + 
-                                                  " | Payload Array: [ " + directoryData.hexVisualization + "]");
-
-        // 3. Synchronous Page Advancement Ladder
-        if (syncBlockPageIndex < 0x07) {
-          syncBlockPageIndex++; // Step forward to request the next index configuration page
-        } else {
-          directoryPageSyncComplete = true; // Flag phase completion on the next manager pass
-        }
-
-        // 4. Release transmission lock flag to trigger the next outbound lane pass
-        waitingForPanelResponse = false; 
+    case PANEL_RESP_DISCOVER_ZONES_RECEIVED:{
+      if (currentSystemState != STATE_SYNC_ZONES) {
+        break;
       }
+        
+      int activeZoneIndex = syncBlockPageIndex;
+      int targetZoneNumber = activeZoneIndex + 1; 
+
+      if (targetZoneNumber < 1 || targetZoneNumber > 64) {
+        waitingForPanelResponse = false;
+        break;
+      }
+    
+      int textLength = PanelRxProtocol::DiscoverZonesFrame::NameTextLen;
+      
+      for (int i = 0; i < textLength; i++) {
+        int sourceFrameIndex = PanelRxProtocol::DiscoverZonesFrame::NameTextOffset + i;
+        currentPanelStatus.zones[targetZoneNumber].zoneName[i] = (char)buffer[sourceFrameIndex];
+      }
+      currentPanelStatus.zones[targetZoneNumber].zoneName[textLength] = '\0';
+      currentPanelStatus.zones[targetZoneNumber].zoneNumber = targetZoneNumber;
+      
+      toTelnetClientSendLog("fromPANEL: Zone " + String(targetZoneNumber) + " Label: \"" + String(currentPanelStatus.zones[targetZoneNumber].zoneName) + "\"");
+
+      if (syncBlockPageIndex < (PanelTxProtocol::DiscoverZonesFrame::ZoneCount - 1)) {
+        syncBlockPageIndex++; // Step forward to request the next zone index page on the next loop turn
+      } else {
+        zonePageSyncComplete = true; // All 64 pages loaded, flag completion for the next manager turn
+      }
+
+      waitingForPanelResponse = false; 
       break;
+    }
 
-
-
-    case PANEL_RESP_TIME_DATA_RECEIVED:
+    case PANEL_RESP_DISCOVER_TIME_RECEIVED:{
       if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
         PanelDateTime currentPanelTime = fromPanelParseTimeResponse(buffer, length);
-        int measuredDrift = utilCalculateClockDrift(currentPanelTime);
-        if (measuredDrift > 1) {
-          toPanelSendTimeUpdate();
+        int measuredDrift = utilCalculateClockDriftSeconds(currentPanelTime);
+        if (measuredDrift > MAX_CLOCK_DRIFT_SECONDS) {
+          panelClockRequiresSync = true;
           break; 
         }
       }
       break; 
+    }
+
+      
+    case PANEL_RESP_DISCOVER_REPORTS_NONE:{
+      break;
+    }
+
+
+   case PANEL_RESP_DISCOVER_REPORTS_AVAILABLE:{
+      
+
+      currentSystemState =  STATE_ACK_REPORT;
+      break;
+   }
+
+
+   case PANEL_RESP_STATUS_NORMAL:{
+      break;
+   }
+
+
+
+    case PANEL_RESP_STATUS_ALERT_EVENT:{
+      if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
+        
+        ParsedAlarmEvent currentEvent = fromPanelParseTelemetryEvent(buffer);    
+        String jsonOutput = utilGenerateTelemetryJson(buffer, currentEvent);
+  
+        toTelnetClientSendLog("fromPANEL: [EVENT] " + currentEvent.fullSummary);
+        toTelnetClientSendLog("JSON STREAM: " + jsonOutput);
+        currentSystemState =  STATE_ACK_LOG;
+        // 4. AUTOMATED BUS GATEWAY INTERLOCK RELEASE
+        waitingForPanelResponse = false; 
+        break;
+      }
+      break;
+    }
+
 
     case PANEL_RESP_ZONE_STATUS_RECEIVED: {
       String zoneJson = buildZoneStatusJson(buffer);
@@ -1071,30 +1153,28 @@ void panelEngineWaitForAuth() {
       break;
     }
     
-    case PANEL_RESP_INVALID_OR_CORRUPT:
-      waitingForPanelResponse = false; 
-      break;
-    
-    case PANEL_RESP_AUTH_SUCCESS:
+
+    case PANEL_RESP_AUTH_SUCCESS:{
       if (currentSystemState == STATE_INITIAL_AUTH) {
         // Step forward into the structural database download state!
         currentSystemState = STATE_SYNC_DIRECTORY;
         waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
         
         toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to STATE_SYNC_DIRECTORY.");
+        break;
       }
 
       if (currentSystemState == STATE_NEED_AUTH) {
+        toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to STATE_RUNNING_HEARTBEAT.");
         currentSystemState = STATE_RUNNING_HEARTBEAT;
         waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
+        break;
 
       }
       break;
+    }
       
-
-
-
-    case PANEL_RESP_AUTH_REJECTED:
+    case PANEL_RESP_AUTH_REJECTED:{
       // FAIL-SAFE PATH: A serious authentication failure has occurred!
       currentSystemState = STATE_AUTH_FAILED;
       waitingForPanelResponse = true; // Permanently FREEZE the transmitter gate
@@ -1102,31 +1182,37 @@ void panelEngineWaitForAuth() {
       toTelnetClientSendLog("CRITICAL ERROR: PANEL REJECTED SECURITY TOKENS!");
       toTelnetClientSendLog("CRITICAL ERROR: System frozen in STATE_AUTH_FAILED for security.");
       break;
+    }
 
-    case PANEL_RESP_LOG_ACK_SUCCESS:
+
+    case PANEL_RESP_LOG_ACK_SUCCESS:{
       currentSystemState = STATE_RUNNING_HEARTBEAT;
       waitingForPanelResponse = false; 
       break;
+    }
 
 
-    case PANEL_RESP_UNKNOWN_REJECTION:
+
+
+    case PANEL_RESP_UNKNOWN_REJECTION:{
       currentSystemState = STATE_AUTH_FAILED;
       waitingForPanelResponse = true; // Permanently FREEZE the transmitter gate
       
       toTelnetClientSendLog("CRITICAL ERROR: UNKNOWN PANEL REJECTION!");
       toTelnetClientSendLog("CRITICAL ERROR: System frozen in STATE_AUTH_FAILED for security.");
       break;
+    }
 
-
-    default:
+    case PANEL_RESP_INVALID_OR_CORRUPT:{
+      waitingForPanelResponse = false; 
       break;
+    }
+       
+    default:{
+      break;
+    }
   }
 }
-
-
-
-
-
 
 
 
@@ -1143,41 +1229,96 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   byte payLoadLength  = incomingBuffer[PanelRxProtocol::Common::PayloadLengthOffset];
 
 
-
-  // Match 'D' 'i' -> Panel responded to our Boot Discovery Inquiry!
-  if (commandType == PanelRxProtocol::DiscoveryFrame::CommandType && 
-      commandCode == PanelRxProtocol::DiscoveryFrame::CommandCode) {
-    return PANEL_RESP_PANEL_FOUND;
+  // Match 'R' + 'D' + 'i' -> Panel responded to our Boot Discovery Inquiry!
+  if (msgType == PanelRxProtocol::DiscoverInitFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverInitFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverInitFrame::CommandCode) {
+    return PANEL_RESP_DISCOVER_INIT_RECEIVED;
   }
 
   // Match 'R' + 'D' + 'p' -> Panel responded with Directory Profile Page Data
-  if (msgType == PanelRxProtocol::DirectoryProfileFrame::MsgType &&
-      commandType == PanelRxProtocol::DirectoryProfileFrame::CommandType && 
-      commandCode == PanelRxProtocol::DirectoryProfileFrame::CommandCode) {
-    return PANEL_RESP_DIRECTORY_DATA_RECEIVED;
+  if (msgType == PanelRxProtocol::DiscoverPartitionsFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverPartitionsFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverPartitionsFrame::CommandCode) {
+    return PANEL_RESP_DISCOVER_PARTITIONS_RECEIVED;
   }
 
 
   // CORRECTED CONFIGURATION STEP: Match 'R' + 'D' + 's' -> Panel Settings Directory Page
-  if (msgType == PanelRxProtocol::DirectorySettingsFrame::MsgType &&
-      commandType == PanelRxProtocol::DirectorySettingsFrame::CommandType && 
-      commandCode == PanelRxProtocol::DirectorySettingsFrame::CommandCode) {
-    return PANEL_RESP_SETTINGS_DATA_RECEIVED;
+  if (msgType == PanelRxProtocol::DiscoverStayProfilesFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverStayProfilesFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverStayProfilesFrame::CommandCode) {
+    return PANEL_RESP_DISCOVER_STAY_PROFILES_RECEIVED;
   }
 
-
-  // Match 'D' 'd' -> Panel responded with its internal Date/Time values
-  if (commandType == PanelRxProtocol::TimeFrame::CommandType && 
-      commandCode == PanelRxProtocol::TimeFrame::CommandCode) {
-    return PANEL_RESP_TIME_DATA_RECEIVED;
-  }
 
   // CORRECTED CONFIGURATION STEP: Match 'R' + 'D' + 'Z' -> Panel Zone Names Text Directory Page
-  if (msgType == PanelRxProtocol::DirectoryZoneFrame::MsgType &&
-      commandType == PanelRxProtocol::DirectoryZoneFrame::CommandType && 
-      commandCode == PanelRxProtocol::DirectoryZoneFrame::CommandCode) {
-    return PANEL_RESP_ZONE_TEXT_RECEIVED;
+  if (msgType == PanelRxProtocol::DiscoverZonesFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverZonesFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverZonesFrame::CommandCode) {
+    return PANEL_RESP_DISCOVER_ZONES_RECEIVED;
   }
+
+
+  // Match 'R' + 'D' + 'd' -> Panel responded with its internal Date/Time values
+  if (msgType == PanelRxProtocol::DiscoverTimeFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverTimeFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverTimeFrame::CommandCode) {
+    return PANEL_RESP_DISCOVER_TIME_RECEIVED;
+  }
+
+
+// Match 'H' + 'N' + 0x05 -> Panel reports its event queue is completely empty
+
+  if (msgType == PanelRxProtocol::DiscoverReportsNoneFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverReportsNoneFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverReportsNoneFrame::CommandCode) {
+    
+    return PANEL_RESP_DISCOVER_REPORTS_NONE;
+  }
+
+  // Match 'r' + 'D' + 'R' -> Panel responded with active hardware specs data
+  if (msgType == PanelRxProtocol::DiscoverReportsAvailableFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverReportsAvailableFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverReportsAvailableFrame::CommandCode) {
+    
+    return PANEL_RESP_DISCOVER_REPORTS_AVAILABLE;
+  }
+
+
+  // Match 'R' + 'D' + 'L' -> Panel responded to our DL Handshake
+  if (msgType == PanelRxProtocol::DiscoverLogFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverLogFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverLogFrame::CommandCode) {
+    
+    if (payLoadLength == PanelRxProtocol::DiscoverLogFrame::EmptyLength) {
+      return PANEL_RESP_STATUS_NORMAL; // Standard empty heartbeat pulse
+    } 
+    
+    if (payLoadLength > PanelRxProtocol::DiscoverLogFrame::EmptyLength) {
+
+      return PANEL_RESP_STATUS_ALERT_EVENT; // Contains live event data!
+    } 
+    
+    return PANEL_RESP_STATUS_MALFORMED;
+  }
+
+
+  // Match 'R' + 'S' + 'U' -> Panel responded with Zone Status Update Page Data
+  if (msgType == PanelRxProtocol::ZoneStatusFrame::MsgType &&
+      commandType == PanelRxProtocol::ZoneStatusFrame::CommandType && 
+      commandCode == PanelRxProtocol::ZoneStatusFrame::CommandCode) {
+    
+    return PANEL_RESP_ZONE_STATUS_RECEIVED;
+  }
+
+
+
+
+  // Match 'S' 'N' (0x53, 0x4E) -> Partition Status (Armed & Alarm States)
+ // if (headerChar1 == 0x53 && headerChar2 == 0x4E) {
+ //   return PANEL_RESP_PARTITION_STATUS_RECEIVED;
+ // }
 
 
 
@@ -1200,57 +1341,6 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
     return PANEL_RESP_UNKNOWN_REJECTION; 
     
   }
-
-
-  // Match 'R' + 'D' + 'L' -> Panel responded to our Data Link Handshake
-  if (msgType == PanelRxProtocol::DataLinkFrame::MsgType &&
-      commandType == PanelRxProtocol::DataLinkFrame::CommandType && 
-      commandCode == PanelRxProtocol::DataLinkFrame::CommandCode) {
-    
-    if (payLoadLength == PanelRxProtocol::DataLinkFrame::EmptyLength) {
-      return PANEL_RESP_STATUS_NORMAL; // Standard empty heartbeat pulse
-    } 
-    
-    if (payLoadLength > PanelRxProtocol::DataLinkFrame::EmptyLength) {
-
-      return PANEL_RESP_STATUS_ALERT_EVENT; // Contains live event data!
-    } 
-    
-    return PANEL_RESP_STATUS_MALFORMED;
-  }
-
-
-
-  // Match 'H' + 'N' + 0x05 -> Panel responded to our Device Ready Check with a keep-alive
-  if (msgType == PanelRxProtocol::DeviceReadyIdleFrame::MsgType &&
-      commandType == PanelRxProtocol::DeviceReadyIdleFrame::CommandType && 
-      commandCode == PanelRxProtocol::DeviceReadyIdleFrame::CommandCode) {
-    
-    return PANEL_RESP_NO_EVENTS_PENDING;
-  }
-
-  // Match 'r' + 'D' + 'R' -> Panel responded with active hardware specs data
-  if (msgType == PanelRxProtocol::DeviceReadyResponseFrame::MsgType &&
-      commandType == PanelRxProtocol::DeviceReadyResponseFrame::CommandType && 
-      commandCode == PanelRxProtocol::DeviceReadyResponseFrame::CommandCode) {
-    
-    return PANEL_RESP_DEVICE_PROFILE_RECEIVED;
-  }
-
-
-  // Match 'R' + 'S' + 'U' -> Panel responded with Zone Status Update Page Data
-  if (msgType == PanelRxProtocol::ZoneStatusFrame::MsgType &&
-      commandType == PanelRxProtocol::ZoneStatusFrame::CommandType && 
-      commandCode == PanelRxProtocol::ZoneStatusFrame::CommandCode) {
-    
-    return PANEL_RESP_ZONE_STATUS_RECEIVED;
-  }
-
-
-  // Match 'S' 'N' (0x53, 0x4E) -> Partition Status (Armed & Alarm States)
- // if (headerChar1 == 0x53 && headerChar2 == 0x4E) {
- //   return PANEL_RESP_PARTITION_STATUS_RECEIVED;
- // }
 
   return PANEL_RESP_UNKNOWN_TYPE; 
 }
@@ -1309,6 +1399,22 @@ void fromTelnetProcessCommands() {
     return;
   }
 
+  if (terminalInput == "zone_state") {
+    toTelnetClientSendLog("fromTELNET: Sending ZONE STATUS");
+
+    for (int zoneNum = 1; zoneNum <= 64; zoneNum++) {
+
+      ZoneStatus* currentZone = &currentPanelStatus.zones[zoneNum];
+      String diagnosticMessage = "Zone " + String(zoneNum) + " N: \"" + String(currentZone->zoneName) + 
+                                 "\" | V: " + String(currentZone->isViolated ? "TRIPPED" : "SECURE") + 
+                                 " | B: " + String(currentZone->isBypassed ? "YES" : "NO");
+      toTelnetClientSendLog(diagnosticMessage);
+    }
+
+    return;
+  }
+
+
   if (terminalInput.startsWith("send_frame ")) {
     // Slice out everything following the "send_frame " command word string index
     String hexPayload = terminalInput.substring(11);
@@ -1351,38 +1457,28 @@ void fromTelnetProcessCommands() {
 
 
 
-
-
-
-
-
-
-
-
-
-
 void toPanelSendDeviceInquiry() {
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DeviceInquiryFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DeviceInquiryFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DeviceInquiryFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DeviceInquiryFrame::CommandCode;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverInitFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverInitFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverInitFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverInitFrame::CommandCode;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
 }
 
 
-void toPanelSendDataLinkInitiation() {
+void toPanelSendDiscoverLog() {
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DataLinkInitiationFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DataLinkInitiationFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DataLinkInitiationFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DataLinkInitiationFrame::CommandCode;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverLogFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverLogFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverLogFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverLogFrame::CommandCode;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
@@ -1390,14 +1486,14 @@ void toPanelSendDataLinkInitiation() {
 
 
 
-void toPanelSendDeviceReadyInitiation() {
+void toPanelSendDiscoverReports() {
   byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DeviceReadyInitiationFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DeviceReadyInitiationFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DeviceReadyInitiationFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DeviceReadyInitiationFrame::CommandCode;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverReportsFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverReportsFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverReportsFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverReportsFrame::CommandCode;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
@@ -1446,11 +1542,11 @@ void toPanelRequestDirectoryPage() {
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DirectoryPageRequestFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DirectoryPageRequestFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DirectoryPageRequestFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DirectoryPageRequestFrame::CommandCode;
-  txBuffer[PanelTxProtocol::DirectoryPageRequestFrame::PageIndexOffset] = syncBlockPageIndex;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverPartitionsFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverPartitionsFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverPartitionsFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverPartitionsFrame::CommandCode;
+  txBuffer[PanelTxProtocol::DiscoverPartitionsFrame::PageIndexOffset] = syncBlockPageIndex;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
@@ -1467,11 +1563,11 @@ void toPanelRequestZonePage() {
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::ZonePageRequestFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::ZonePageRequestFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::ZonePageRequestFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::ZonePageRequestFrame::CommandCode;
-  txBuffer[PanelTxProtocol::ZonePageRequestFrame::PageIndexOffset] = syncBlockPageIndex;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverZonesFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverZonesFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverZonesFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverZonesFrame::CommandCode;
+  txBuffer[PanelTxProtocol::DiscoverZonesFrame::PageIndexOffset] = syncBlockPageIndex;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
@@ -1485,11 +1581,11 @@ void toPanelRequestSettingsPage() {
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::SettingsPageRequestFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::SettingsPageRequestFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::SettingsPageRequestFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::SettingsPageRequestFrame::CommandCode;
-  txBuffer[PanelTxProtocol::SettingsPageRequestFrame::PageIndexOffset] = syncBlockPageIndex;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverStayProfilesFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverStayProfilesFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverStayProfilesFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverStayProfilesFrame::CommandCode;
+  txBuffer[PanelTxProtocol::DiscoverStayProfilesFrame::PageIndexOffset] = syncBlockPageIndex;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
@@ -1498,13 +1594,15 @@ void toPanelRequestSettingsPage() {
 
 
 void toPanelSendTimeSyncQuery() {
+  toPanelQueueAuthChallenge();
+
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::TimeSyncQueryFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::TimeSyncQueryFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::TimeSyncQueryFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::TimeSyncQueryFrame::CommandCode;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverTimeFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverTimeFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverTimeFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverTimeFrame::CommandCode;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
@@ -1516,7 +1614,7 @@ void toPanelSendTimeSyncQuery() {
 
 void toPanelSendTimeUpdate() {
   toPanelQueueAuthChallenge();
-
+  panelClockCheckIntervalMs = 5*60000;
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
   time_t nowSeconds;
   time(&nowSeconds);
@@ -1551,6 +1649,23 @@ void toPanelSendLogAck() {
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
 }
+
+
+void toPanelSendReportAck() {
+  byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
+
+  txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::ReportAckFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::ReportAckFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::ReportAckFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::ReportAckFrame::CommandCode;
+
+  utilFinaliseFrame(txBuffer);
+  toPanelSendData(txBuffer);
+}
+
+
+
 
 
 
@@ -1781,29 +1896,47 @@ void toTelnetClientSendLog(const String& coreMessage) {
 
 
 
-PanelDirectoryPage fromPanelParseDirectoryPage(const byte* buffer, int length, int currentActivePage) {
-  PanelDirectoryPage page;
-  
-  // 1. Bind State Alignment properties
-  page.pageIndex      = currentActivePage;
-  page.sequenceNumber = buffer[2];
-  page.rawLength      = buffer[3];
 
-  // 2. Extract the exact 8-byte data block from payload indices 6 to 13
-  // e.g. [FF 83 00 00 00 00 00 00]
-  char hexBuffer[32] = "";
-  int charOffset = 0;
 
-  for (int i = 0; i < 8; i++) {
-    // Isolate the wire byte cleanly
-    page.payloadBytes[i] = buffer[6 + i];
-    
-    // Format the byte into a scannable text string tracking payload signatures
-    charOffset += sprintf(hexBuffer + charOffset, "%02X ", page.payloadBytes[i]);
+/**
+ * Parses an inbound 10-byte partition setup payload and returns a fully
+ * unpacked, 1-indexed zone allocation matrix on the stack.
+ */
+DiscoverPartitionsData fromPanelParseDiscoverPartitions(const byte* frame, int requestedPartitionNum) {
+  DiscoverPartitionsData outputData;
+  outputData.partitionNumber = requestedPartitionNum + 1;
+  outputData.zoneAllocation[0] = false;
+  // 1. Guard against null pointers by returning a clean, unassigned structural fallback
+  if (frame == NULL) {
+    for (int i = 0; i <= 65; i++) {
+      outputData.zoneAllocation[i] = false;
+    }
+    return outputData;
   }
+
+  // 2. Assign the true human-readable partition target direct from context
   
-  page.hexVisualization = String(hexBuffer);
-  return page;
+
+  // 3. Clear out index 0 so it remains clean and unused
+  
+
+  int zoneNumberCounter = 1; // Start counting loops directly at Zone 1
+
+  for (int byteOffset = 0; byteOffset < 8; byteOffset++) {
+    // 🚀 Linked to Namespace: No more loose hardcoded literal 6 integers on the bench!
+    int targetByteIndex = PanelRxProtocol::Common::PayloadDataStartOffset + byteOffset;
+    byte currentHardwareByte = frame[targetByteIndex];
+
+    // Extract each individual bit from right-to-left (Bit 0 up to Bit 7)
+    for (int bitPosition = 0; bitPosition < 8; bitPosition++) {
+      bool isZoneAssigned = (currentHardwareByte >> bitPosition) & 0x01;
+      
+      outputData.zoneAllocation[zoneNumberCounter] = isZoneAssigned;
+      zoneNumberCounter++;
+    }
+  }
+
+  return outputData;
 }
 
 
@@ -1812,27 +1945,123 @@ PanelDirectoryPage fromPanelParseDirectoryPage(const byte* buffer, int length, i
 
 
 
-PanelDiscoveryInfo fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
-  PanelDiscoveryInfo info;
+
+
+
+DiscoverInitData fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
+  DiscoverInitData info;
   
-  if (buffer == NULL || length <= 0 || length > PanelRxProtocol::DiscoveryFrame::MaxFrameSize) {
+  if (buffer == NULL || length <= 0 || length > PanelRxProtocol::DiscoverInitFrame::MaxFrameSize) {
     memset(&info, 0, sizeof(info));
     return info;
   }
   
-  // 1. Extract fields using the universal common denominators
-  info.sequenceNumber = buffer[PanelRxProtocol::Common::SequenceNumberOffset];
-  info.dataLength     = buffer[PanelRxProtocol::Common::PayloadLengthOffset];
+
   
   // 2. Extract fields using the unique frame specifications
-  info.statusByte     = buffer[PanelRxProtocol::DiscoveryFrame::StatusByteOffset]; 
+  info.statusByte     = buffer[PanelRxProtocol::DiscoverInitFrame::StatusByteOffset]; 
 
-  for (int i = 0; i < PanelRxProtocol::DiscoveryFrame::ProfileTextLen; i++) {
-    info.modelProfileCode[i] = (char)buffer[PanelRxProtocol::DiscoveryFrame::ProfileTextOffset + i];
+  for (int i = 0; i < PanelRxProtocol::DiscoverInitFrame::ProfileTextLen; i++) {
+    info.modelProfileCode[i] = (char)buffer[PanelRxProtocol::DiscoverInitFrame::ProfileTextOffset + i];
   }
-  info.modelProfileCode[PanelRxProtocol::DiscoveryFrame::ProfileTextLen] = '\0';
+  info.modelProfileCode[PanelRxProtocol::DiscoverInitFrame::ProfileTextLen] = '\0';
 
   return info;
+}
+
+
+
+ParsedAlarmEvent fromPanelParseTelemetryEvent(const byte* buffer) {
+  ParsedAlarmEvent ev;
+  
+  // 1. Extract raw 4-byte telemetry vector using explicit frame array index slots
+  ev.actionModifier   = buffer[12];
+  ev.rawPartitionByte = buffer[13];
+  ev.familyCode     = buffer[14];
+  ev.parameter        = buffer[15];
+
+  // 2. Decode Split-Nibble Register at Index 13 (Partition ID & Profile Number)
+  // Low 4 bits isolate Partition (0=P1, 1=P2, 2=P3, 3=P4)
+  ev.partitionId   = (ev.rawPartitionByte & 0x0F) + 1; 
+  ev.partitionName = "Partition " + String(ev.partitionId);
+
+  // High 4 bits track the Profile Number shift (0=Profile 1, 1=Profile 2, etc.)
+  ev.stayProfileNum = (ev.rawPartitionByte >> 4) + 1;
+
+  // 3. Decode the Core Family Anchor Matrix (Index 14)
+  switch (ev.familyCode) {
+    case 0x83: ev.familyName = "Stay Armed Profiles"; break;
+    case 0x82: ev.familyName = "Away Arming and Transits"; break;
+    case 0x84: ev.familyName = "Stay and Go Operations"; break;
+    case 0x03: ev.familyName = "Bypassed Arming Finality"; break;
+    case 0x01: ev.familyName = "Disarmed / Idle State"; break;
+    default:   ev.familyName = "Unknown Family Anchor (" + String(ev.familyCode, HEX) + ")"; break;
+  }
+
+  // 4. Decode the Action Modifier Matrix (Index 12)
+  switch (ev.actionModifier) {
+    case 0x55: ev.actionName = "Countdown Commenced / In Progress"; break;
+    case 0x02: ev.actionName = "Transition Cancelled / Aborted"; break;
+    case 0x00: ev.actionName = "State Concluded / Locked Secure"; break;
+    case 0x07: ev.actionName = "Armed Secure with Active Bypass"; break;
+    case 0x36: ev.actionName = "Disarm Successfully Executed from Stay"; break;
+    default:   ev.actionName = "Modifier Context (" + String(ev.actionModifier, HEX) + ")"; break;
+  }
+
+  // 5. Build Human-Readable Combined Summary Sentence
+  if (ev.familyCode == 0x01 && ev.actionModifier == 0x36) {
+    ev.fullSummary = ev.partitionName + ": Fully Disarmed from Stay State";
+  } 
+  else if (ev.familyCode == 0x01 && ev.actionModifier == 0x02) {
+    // Parameter 0x83 isolates a standard Disarm from Away from a countdown cancel
+    if (ev.parameter == 0x83) {
+      ev.fullSummary = ev.partitionName + ": Fully Disarmed from Away State";
+    } else {
+      ev.fullSummary = ev.partitionName + ": Active Exit Countdown Cancelled/Aborted";
+    }
+  }
+  else if (ev.familyCode == 0x82 && ev.actionModifier == 0x55) {
+    ev.fullSummary = ev.partitionName + ": Away Arm Exit Countdown Commenced";
+  }
+  else if (ev.familyCode == 0x82 && ev.actionModifier == 0x00) {
+    ev.fullSummary = ev.partitionName + ": Fully Away Armed (Standard Complete)";
+  }
+  else if (ev.familyCode == 0x84 && ev.actionModifier == 0x55) {
+    ev.fullSummary = ev.partitionName + ": 'Stay and Go' Exit Countdown Commenced";
+  }
+  else if (ev.familyCode == 0x03 && ev.actionModifier == 0x07) {
+    ev.fullSummary = ev.partitionName + ": Fully Away Armed (With Active Zone Bypass)";
+  }
+  else if (ev.familyCode == 0x83) {
+    // Uses the high-nibble dynamic profile result instead of hardcoded checks
+    ev.fullSummary = ev.partitionName + ": Fully Stay Armed (Profile " + String(ev.stayProfileNum) + ")";
+  }
+  else {
+    ev.fullSummary = ev.partitionName + " Status Update (Mod:0x" + String(ev.actionModifier, HEX) + " Fam:0x" + String(ev.familyCode, HEX) + ")";
+  }
+
+  return ev;
+}
+
+
+
+
+
+PanelDateTime fromPanelParseTimeResponse(const byte* incomingBuffer, int length) {
+  PanelDateTime panelClock = {0, 0, 0, 0, false};
+
+  int requiredMinimum = PanelRxProtocol::DiscoverTimeFrame::MinuteOffset + 1;
+  if (incomingBuffer == NULL || length < requiredMinimum) {
+    return panelClock;
+  }
+
+  panelClock.year    = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::YearOffset];
+  panelClock.month   = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::MonthOffset];
+  panelClock.day     = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::DayOffset];
+  panelClock.minute  = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::MinuteOffset];
+  panelClock.isValid = true;
+
+  return panelClock;
 }
 
 
@@ -1883,67 +2112,49 @@ bool preparePinSubmission(byte* FrameBuffer, byte currentSequenceID, const char*
 
 
 
+// ============================================================================
+//  UTILITY FUNCTIONS
+// ============================================================================
 
 
-/**
- * Utility helper that assembles a beautifully formatted HEX trace row 
- * and streams it directly to the active Telnet client terminal interface.
- */
 void utilLogRawFrame(const String& direction, const byte* frame, int frameSize) {
   if (frame == NULL || frameSize <= 0 || !telnetClient || !telnetClient.connected()) {
     return;
   }
 
-  // 1. Build the visual payload logging row
-  String hexLog = direction; // Starts with your custom direction identifier
+  String hexLog = direction; 
   
   for (int i = 0; i < frameSize; i++) {
     if (frame[i] < 0x10) {
-      hexLog += "0"; // Force leading zero padding for single-digit hex tokens
+      hexLog += "0"; 
     }
     hexLog += String(frame[i], HEX) + " ";
   }
   
-  // 2. Make the hex rows uniform and uppercase for easier scanning
   hexLog.toUpperCase();
   
-  // 3. Stream the finalized text row straight out to your network port
   toTelnetClientSendLog(hexLog);
 }
-
-
-
-
-
-
-
-
 
 
 void utilGenerateChecksumSWA(byte* frame) { //🚨🚨🚨🚨🚨 This function isn't correct. There are times which it doesn't generate the correct checksum
   if (frame == NULL) {
     return;
   }
-
   int seq                = frame[PanelTxProtocol::Common::SequenceNumberOffset];
-  int payloadLenWithCmds = frame[PanelTxProtocol::Common::PayloadLengthOffset]; // = 10 (MSG+CMD+8 data bytes)
+  int payloadLenWithCmds = frame[PanelTxProtocol::Common::PayloadLengthOffset]; 
 
   int frameSize = utilCalculateFrameSize(frame);
   int eofIndex  = frameSize - 1;
   int chkIndex  = frameSize - 2;
   int valIndex  = frameSize - 3;
 
-  // --- VAL (unchanged) ---
   int totalSum = 0;
   for (int i = 0; i < valIndex; i++) {
     totalSum += frame[i];
   }
   byte val = (byte)((totalSum - 0x51) & 0xFF);
 
-  // --- CHK ---
-  // Weighted sum now spans MSG + CMD + all DATA bytes (indices 4..13),
-  // NOT just the data portion. This matters because MSG/CMD can vary
-  // (e.g. 'A''B' vs 'A''A') and must be included, not folded into a constant.
   int payloadScore = 0;
   int scoreLen     = payloadLenWithCmds; // 10
   
@@ -1970,76 +2181,41 @@ void utilGenerateChecksumSWA(byte* frame) { //🚨🚨🚨🚨🚨 This function
 }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 void utilGenerateChecksumSRDi(byte* frame) {
   if (frame == NULL) return;
-
-  // 1. Extract the sequence counter from its fixed header index
-  byte seq = frame[2];
-
-  // 2. DYNAMIC PROTOCOL SIZING
-  int frameSize = utilCalculateFrameSize(frame);
   
-  int eofIndex = frameSize - 1; // Maps to the absolute end of the frame container
-  int chkIndex = frameSize - 2; // Checksum 2 sits exactly 1 slot before EOF
-  int valIndex = frameSize - 3; // Checksum 1 sits exactly 2 slots before EOF
-
-  // 3. Mathematical Calculations clamped cleanly to 8-bit bounds
+  byte seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
+  int frameSize = utilCalculateFrameSize(frame);
+  int eofIndex = frameSize - 1; 
+  int chkIndex = frameSize - 2;
+  int valIndex = frameSize - 3;
   byte val = (0x02 + seq) & 0xFF;
   byte chk = (0x93 + (0x04 * seq)) & 0xFF;
 
-  // 4. In-Place Writing (Modifying the original buffer slots dynamically)
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; // Trailer byte ('d')
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; // Trailer byte ('d')
 }
-
-
-
 
 
 void utilGenerateChecksumSCAS(byte* frame) {
   if (frame == NULL) return;
 
-  // 1. Extract variables directly from their fixed header indices
-  byte seq = frame[2];
-
-  // 2. DYNAMIC PROTOCOL SIZING
+  byte seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
   int frameSize = utilCalculateFrameSize(frame);
-  
   int eofIndex = frameSize - 1; // Maps to the absolute end of the frame container
   int chkIndex = frameSize - 2; // Checksum 2 sits exactly 1 slot before EOF
   int valIndex = frameSize - 3; // Checksum 1 sits exactly 2 slots before EOF
 
-  // 3. Mathematical Calculations (with explicit 16-bit carry tracking)
   uint16_t sum1 = 0xF3 + seq;
   byte val = (sum1 + (sum1 >> 8)) & 0xFF;
 
   uint16_t sum2 = 0xCD + (seq * 0x0A);
-  byte chk = (sum2 & 0xFF) + (sum2 >> 8); // Carry reinjection line
+  byte chk = (sum2 & 0xFF) + (sum2 >> 8); 
 
-  // 4. In-Place Writing (Modifying the original buffer slots dynamically)
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; // Ensures the 'eof' byte is locked at the tail end
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; 
 }
 
 
@@ -2047,7 +2223,7 @@ void utilGenerateChecksumSRDu(byte* frame) {
   if (frame == NULL) return;
 
   // 1. Extract variables from the fixed header slots
-  int seq    = frame[2];
+  int seq    = frame[PanelTxProtocol::Common::SequenceNumberOffset];
   int payloadLenWithCmds  = frame[3];
   int payloadDataLenOnly = payloadLenWithCmds - 2;
 
@@ -2093,7 +2269,7 @@ void utilGenerateChecksumSRDu(byte* frame) {
   // 3. In-Place Writing (Modifying the original buffer slots directly)
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; // Trailer byte ('d')
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; // Trailer byte ('d')
 }
 
 
@@ -2101,7 +2277,7 @@ void utilGenerateChecksumSRDR(byte* frame) {
   if (frame == NULL) return;
 
   // 1. Extract the sequence counter from its fixed header index into an int
-  int seq = frame[2];
+  int seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
 
   // 2. DYNAMIC PROTOCOL SIZING
   int frameSize = utilCalculateFrameSize(frame);
@@ -2117,7 +2293,7 @@ void utilGenerateChecksumSRDR(byte* frame) {
   // 4. In-Place Writing (Modifying the original buffer slots dynamically)
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; // Trailer byte ('d')
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; // Trailer byte ('d')
 }
 
 
@@ -2126,7 +2302,7 @@ void utilGenerateChecksumSRDL(byte* frame) {
   if (frame == NULL) return;
 
   // 1. Extract the sequence counter from its fixed header index into an int
-  int seq = frame[2];
+  int seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
 
   // 2. DYNAMIC PROTOCOL SIZING
   // Automatically calculates total frame size based on the length property at index 3
@@ -2143,7 +2319,7 @@ void utilGenerateChecksumSRDL(byte* frame) {
   // 4. In-Place Writing (Modifying the original buffer slots dynamically)
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; // Trailer byte ('d') safely sealing the true end of the frame
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; // Trailer byte ('d') safely sealing the true end of the frame
 }
 
 
@@ -2153,25 +2329,51 @@ void utilGenerateChecksumSRDd(byte* frame) {
   if (frame == NULL) return;
 
   // 1. Extract variables into clean native integer trackers
-  int seq = frame[2];
+  int seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
 
   // 2. DYNAMIC PROTOCOL SIZING
   int frameSize = utilCalculateFrameSize(frame);
-  
-  int eofIndex = frameSize - 1; // Maps to the absolute end of the frame container
-  int chkIndex = frameSize - 2; // Checksum 2 (chk) sits exactly 1 slot before EOF
-  int valIndex = frameSize - 3; // Checksum 1 (val) sits exactly 2 slots before EOF
+  int eofIndex = frameSize - 1;
+  int chkIndex = frameSize - 2;
+  int valIndex = frameSize - 3;
 
-  // 3. Mathematical Calculations (tracking potential 16-bit carry overflows)
-  int sum1 = 0xFC + seq;
-  byte val = (byte)((sum1 + (sum1 >> 8)) & 0xFF);
+  // --- Calculate 'val' ---
+  int totalSum = 0;
+  for (int i = 0; i < valIndex; i++) {
+    totalSum += frame[i];
+  }
 
-  byte chk = (byte)((0x8E + (seq * 0x04)) & 0xFF);
+  int rawVal = totalSum - 0x53;
+
+  // Carry bit reinjection loop (one's-complement / mod-255 style end-around carry)
+  while (rawVal > 0xFF) {
+    rawVal = (rawVal & 0xFF) + (rawVal >> 8);
+  }
+  while (rawVal < 0) {
+    rawVal += 255;
+  }
+  byte val = (byte)rawVal;
+
+  // --- Calculate 'chk' ---
+  // No DATA payload for this message type (LEN=0x02 covers only MSG+CMD),
+  // and MSG/CMD are constant in every sample seen so far, so their
+  // contribution collapses into the fixed constant below.
+  const int CHK_CONST = 0x8E;
+  const int SEQ_WEIGHT = 4;
+
+  int rawChecksum = (seq * SEQ_WEIGHT) + CHK_CONST;
+
+  while (rawChecksum > 0xFF) {
+    rawChecksum = (rawChecksum & 0xFF) + (rawChecksum >> 8);
+  }
+  byte chk = (byte)rawChecksum;
+
+
 
   // 4. In-Place Writing (Modifying the original buffer slots dynamically)
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; // Trailer byte ('d') safely sealing the exact end of the frame
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; // Trailer byte ('d') safely sealing the exact end of the frame
 }
 
 
@@ -2216,7 +2418,7 @@ void utilGenerateChecksumWDT(byte* frame) {
   frame[chkIndex] = chk;
 
   // 3. Seal the frame container
-  frame[eofIndex] = 0x64; 
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; 
 }
 
 
@@ -2225,7 +2427,7 @@ void utilGenerateChecksumSRDpsZ(byte* frame) {
   if (frame == NULL) return;
 
   // 1. Extract variables into clean native integer trackers
-  int seq = frame[2];
+  int seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
   int cmdByte    = frame[5]; // Index 5 holds your 'p' (0x70) or 's' (0x73) token
   int targetIdx  = frame[6]; // Index 6 holds your page or sub-index identifier
   // 2. DYNAMIC PROTOCOL SIZING
@@ -2248,7 +2450,7 @@ void utilGenerateChecksumSRDpsZ(byte* frame) {
 
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; // Trailer byte ('d') safely sealing the exact end of the frame
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; // Trailer byte ('d') safely sealing the exact end of the frame
 }
 
 
@@ -2257,7 +2459,7 @@ void utilGenerateChecksumSWDL(byte* frame) {
   if (frame == NULL) return;
 
   // 1. Extract the sequence counter from its fixed header index into an int
-  int seq = frame[2];
+  int seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
 
   // 2. DYNAMIC PROTOCOL SIZING
   int frameSize = utilCalculateFrameSize(frame);
@@ -2273,7 +2475,40 @@ void utilGenerateChecksumSWDL(byte* frame) {
   // 4. In-Place Writing
   frame[valIndex] = val;
   frame[chkIndex] = chk;
-  frame[eofIndex] = 0x64; 
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; 
+}
+
+
+void utilGenerateChecksumSHA(byte* frame) {
+  if (frame == NULL) return;
+
+  int seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
+
+  int frameSize = utilCalculateFrameSize(frame);
+  int eofIndex = frameSize - 1;
+  int chkIndex = frameSize - 2;
+  int valIndex = frameSize - 3;
+
+  // --- VAL ---
+  int totalSum = 0;
+  for (int i = 0; i < valIndex; i++) {
+    totalSum += frame[i];
+  }
+  byte val = (byte)((totalSum - 0x53) & 0xFF);
+
+  const int CHK_CONST = 0xF3;
+  const int SEQ_WEIGHT = 4;
+
+  int rawChecksum = (seq * SEQ_WEIGHT) + CHK_CONST;
+
+  while (rawChecksum > 0xFF) {
+    rawChecksum = (rawChecksum & 0xFF) + (rawChecksum >> 8);
+  }
+  byte chk = (byte)rawChecksum;
+
+  frame[valIndex] = val;
+  frame[chkIndex] = chk;
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker; 
 }
 
 
@@ -2288,19 +2523,6 @@ int utilCalculateFrameSize(const byte* frame) {
 }
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 void utilFinaliseFrame(byte* frame) {
   if (frame == NULL) {
     return;
@@ -2313,35 +2535,29 @@ void utilFinaliseFrame(byte* frame) {
   int commandType = frame[PanelTxProtocol::Common::CommandTypeOffset];
   int commandCode  = frame[PanelTxProtocol::Common::CommandCodeOffset];
 
-
-
-
-
-  // Match 'R' + 'D' + 'L' -> Data Link Initiation
-  if (msgType == PanelTxProtocol::DataLinkInitiationFrame::MsgType &&
-      commandType == PanelTxProtocol::DataLinkInitiationFrame::CommandType &&
-      commandCode == PanelTxProtocol::DataLinkInitiationFrame::CommandCode) {
+  // Match 'R' + 'D' + 'L' -> DL
+  if (msgType == PanelTxProtocol::DiscoverLogFrame::MsgType &&
+      commandType == PanelTxProtocol::DiscoverLogFrame::CommandType &&
+      commandCode == PanelTxProtocol::DiscoverLogFrame::CommandCode) {
     
     utilGenerateChecksumSRDL(frame);
     return;
   }
 
 
-  // Match 'R' + 'D' + 'R' -> Device Ready Pulse
-  if (msgType == PanelTxProtocol::DeviceReadyInitiationFrame::MsgType &&
-      commandType == PanelTxProtocol::DeviceReadyInitiationFrame::CommandType &&
-      commandCode == PanelTxProtocol::DeviceReadyInitiationFrame::CommandCode) {
+  // Match 'R' + 'D' + 'R' -> Pulse
+  if (msgType == PanelTxProtocol::DiscoverReportsFrame::MsgType &&
+      commandType == PanelTxProtocol::DiscoverReportsFrame::CommandType &&
+      commandCode == PanelTxProtocol::DiscoverReportsFrame::CommandCode) {
     
     utilGenerateChecksumSRDR(frame);
     return;
   }
 
-
-
   // Match 'R' + 'D' + 'd' -> Time Sync Request
-  if (msgType == PanelTxProtocol::TimeSyncQueryFrame::MsgType &&
-      commandType == PanelTxProtocol::TimeSyncQueryFrame::CommandType &&
-      commandCode == PanelTxProtocol::TimeSyncQueryFrame::CommandCode) {
+  if (msgType == PanelTxProtocol::DiscoverTimeFrame::MsgType &&
+      commandType == PanelTxProtocol::DiscoverTimeFrame::CommandType &&
+      commandCode == PanelTxProtocol::DiscoverTimeFrame::CommandCode) {
     
     utilGenerateChecksumSRDd(frame);
     return;
@@ -2357,22 +2573,22 @@ void utilFinaliseFrame(byte* frame) {
   }
 
 
-    // Match 'R' + 'D' + 'i' -> Device Discovery Inquiry
-  if (msgType == PanelTxProtocol::DeviceInquiryFrame::MsgType &&
-      commandType == PanelTxProtocol::DeviceInquiryFrame::CommandType &&
-      commandCode == PanelTxProtocol::DeviceInquiryFrame::CommandCode) {
+    // Match 'R' + 'D' + 'i' -> Device Discover Inquiry
+  if (msgType == PanelTxProtocol::DiscoverInitFrame::MsgType &&
+      commandType == PanelTxProtocol::DiscoverInitFrame::CommandType &&
+      commandCode == PanelTxProtocol::DiscoverInitFrame::CommandCode) {
     
     utilGenerateChecksumSRDi(frame);
     return;
   }
 
   // Match Request + 'D' + ('p' Directory, 's' Settings, or 'Z' Zone Names) with Length 3
-  if (msgType == PanelTxProtocol::DirectoryPageRequestFrame::MsgType && 
-      commandType == PanelTxProtocol::DirectoryPageRequestFrame::CommandType && 
-     (commandCode == PanelTxProtocol::DirectoryPageRequestFrame::CommandCode || 
-      commandCode == PanelTxProtocol::SettingsPageRequestFrame::CommandCode || 
-      commandCode == PanelTxProtocol::ZonePageRequestFrame::CommandCode) && 
-      frame[PanelTxProtocol::Common::PayloadLengthOffset] == PanelTxProtocol::DirectoryPageRequestFrame::PayloadLength) {
+  if (msgType == PanelTxProtocol::DiscoverPartitionsFrame::MsgType && 
+      commandType == PanelTxProtocol::DiscoverPartitionsFrame::CommandType && 
+     (commandCode == PanelTxProtocol::DiscoverPartitionsFrame::CommandCode || 
+      commandCode == PanelTxProtocol::DiscoverStayProfilesFrame::CommandCode || 
+      commandCode == PanelTxProtocol::DiscoverZonesFrame::CommandCode) && 
+      frame[PanelTxProtocol::Common::PayloadLengthOffset] == PanelTxProtocol::DiscoverPartitionsFrame::PayloadLength) {
     utilGenerateChecksumSRDpsZ(frame);
     return;
   }
@@ -2388,13 +2604,22 @@ void utilFinaliseFrame(byte* frame) {
   }
 
 
-
   // Match Write Type 'W' + 'D' + 'L' -> Log Write Update
   if (msgType == PanelTxProtocol::LogAckFrame::MsgType &&
       commandType == PanelTxProtocol::LogAckFrame::CommandType &&
       commandCode == PanelTxProtocol::LogAckFrame::CommandCode) {
     
     utilGenerateChecksumSWDL(frame); 
+    return;
+  }
+
+
+  // Match Handshake Type 'H' + 'A' -> Report Acknowledgment Frame
+  if (msgType == PanelTxProtocol::ReportAckFrame::MsgType &&
+      commandType == PanelTxProtocol::ReportAckFrame::CommandType &&
+      commandCode == PanelTxProtocol::ReportAckFrame::CommandCode) {
+    
+    utilGenerateChecksumSHA(frame); 
     return;
   }
 
@@ -2414,7 +2639,6 @@ void utilFinaliseFrame(byte* frame) {
       commandCode == PanelTxProtocol::BypassCommandFrame::CommandCode || 
       commandCode == 0x4F)) { // 🚨 TODO: Map the missing 'AO' (Output/PGM Activation) namespace layout rules here! Build a namespace for PGM output
 
-    
     utilGenerateChecksumSWA(frame); 
     return;
   }
@@ -2428,36 +2652,16 @@ void utilFinaliseFrame(byte* frame) {
 
 
 
-  // ==========================================================================
-  // Assemble a diagnostic message highlighting the unhandled header characters
   String errorMsg = "CRITICAL: Rejected outbound frame finalisation! Unknown command frame layout. Header: [";
   errorMsg += String(msgType, HEX) + " " + String(commandType, HEX) + " " + String(commandCode, HEX) + "]";
     // Fire the warning notification straight out to your web client terminal interface
   toTelnetClientSendLog("BOOT ENGINE: " + errorMsg);
 
-  // Hard execution cut: return nothing. The frame remains safely untransmitted.
+
   return;
 }
 
 
-
-
-/**
- * 
- * HardwareChecksum = (FlatSumFromIndex0 + (4 * SequenceID) + 0x5B) & 0xFF
-* HardwareChecksum = (FlatSumFromIndex0 + (4 * SequenceID) + 0x53) & 0xFF
-
- * 
- */
-
-
-
-
-
-/**
- * End of frame builders
- * 
- */
 
 
 String buildZoneStatusJson(const byte* incomingBuffer) {
@@ -2581,7 +2785,7 @@ String utilGenerateTelemetryJson(const byte* buffer, const ParsedAlarmEvent& ev)
   json += "\"partition_id\":" + String(ev.partitionId) + ",";
   json += "\"partition_name\":\"" + ev.partitionName + "\",";
   json += "\"stay_profile_num\":" + String(ev.stayProfileNum) + ",";
-  json += "\"family_anchor_hex\":\"0x" + String(ev.familyAnchor, HEX) + "\",";
+  json += "\"family_anchor_hex\":\"0x" + String(ev.familyCode, HEX) + "\",";
   json += "\"family_name\":\"" + ev.familyName + "\",";
   json += "\"action_modifier_hex\":\"0x" + String(ev.actionModifier, HEX) + "\",";
   json += "\"action_name\":\"" + ev.actionName + "\",";
@@ -2594,120 +2798,10 @@ String utilGenerateTelemetryJson(const byte* buffer, const ParsedAlarmEvent& ev)
 
 
 
-ParsedAlarmEvent fromPanelParseTelemetryEvent(const byte* buffer) {
-  ParsedAlarmEvent ev;
-  
-  // 1. Extract raw 4-byte telemetry vector using explicit frame array index slots
-  ev.actionModifier   = buffer[12];
-  ev.rawPartitionByte = buffer[13];
-  ev.familyAnchor     = buffer[14];
-  ev.parameter        = buffer[15];
-
-  // 2. Decode Split-Nibble Register at Index 13 (Partition ID & Profile Number)
-  // Low 4 bits isolate Partition (0=P1, 1=P2, 2=P3, 3=P4)
-  ev.partitionId   = (ev.rawPartitionByte & 0x0F) + 1; 
-  ev.partitionName = "Partition " + String(ev.partitionId);
-
-  // High 4 bits track the Profile Number shift (0=Profile 1, 1=Profile 2, etc.)
-  ev.stayProfileNum = (ev.rawPartitionByte >> 4) + 1;
-
-  // 3. Decode the Core Family Anchor Matrix (Index 14)
-  switch (ev.familyAnchor) {
-    case 0x83: ev.familyName = "Stay Armed Profiles"; break;
-    case 0x82: ev.familyName = "Away Arming and Transits"; break;
-    case 0x84: ev.familyName = "Stay and Go Operations"; break;
-    case 0x03: ev.familyName = "Bypassed Arming Finality"; break;
-    case 0x01: ev.familyName = "Disarmed / Idle State"; break;
-    default:   ev.familyName = "Unknown Family Anchor (" + String(ev.familyAnchor, HEX) + ")"; break;
-  }
-
-  // 4. Decode the Action Modifier Matrix (Index 12)
-  switch (ev.actionModifier) {
-    case 0x55: ev.actionName = "Countdown Commenced / In Progress"; break;
-    case 0x02: ev.actionName = "Transition Cancelled / Aborted"; break;
-    case 0x00: ev.actionName = "State Concluded / Locked Secure"; break;
-    case 0x07: ev.actionName = "Armed Secure with Active Bypass"; break;
-    case 0x36: ev.actionName = "Disarm Successfully Executed from Stay"; break;
-    default:   ev.actionName = "Modifier Context (" + String(ev.actionModifier, HEX) + ")"; break;
-  }
-
-  // 5. Build Human-Readable Combined Summary Sentence
-  if (ev.familyAnchor == 0x01 && ev.actionModifier == 0x36) {
-    ev.fullSummary = ev.partitionName + ": Fully Disarmed from Stay State";
-  } 
-  else if (ev.familyAnchor == 0x01 && ev.actionModifier == 0x02) {
-    // Parameter 0x83 isolates a standard Disarm from Away from a countdown cancel
-    if (ev.parameter == 0x83) {
-      ev.fullSummary = ev.partitionName + ": Fully Disarmed from Away State";
-    } else {
-      ev.fullSummary = ev.partitionName + ": Active Exit Countdown Cancelled/Aborted";
-    }
-  }
-  else if (ev.familyAnchor == 0x82 && ev.actionModifier == 0x55) {
-    ev.fullSummary = ev.partitionName + ": Away Arm Exit Countdown Commenced";
-  }
-  else if (ev.familyAnchor == 0x82 && ev.actionModifier == 0x00) {
-    ev.fullSummary = ev.partitionName + ": Fully Away Armed (Standard Complete)";
-  }
-  else if (ev.familyAnchor == 0x84 && ev.actionModifier == 0x55) {
-    ev.fullSummary = ev.partitionName + ": 'Stay and Go' Exit Countdown Commenced";
-  }
-  else if (ev.familyAnchor == 0x03 && ev.actionModifier == 0x07) {
-    ev.fullSummary = ev.partitionName + ": Fully Away Armed (With Active Zone Bypass)";
-  }
-  else if (ev.familyAnchor == 0x83) {
-    // Uses the high-nibble dynamic profile result instead of hardcoded checks
-    ev.fullSummary = ev.partitionName + ": Fully Stay Armed (Profile " + String(ev.stayProfileNum) + ")";
-  }
-  else {
-    ev.fullSummary = ev.partitionName + " Status Update (Mod:0x" + String(ev.actionModifier, HEX) + " Fam:0x" + String(ev.familyAnchor, HEX) + ")";
-  }
-
-  return ev;
-}
 
 
 
 
-
-
-
-
-
-
-
-/**
- * Parses an incoming panel response frame to extract its current clock state.
- * 
- * @param incomingBuffer The raw byte array received from the panel.
- * @param length         The total length of the received frame.
- * @return               A populated PanelDateTime struct containing the calendar values.
- */
-PanelDateTime fromPanelParseTimeResponse(const byte* incomingBuffer, int length) {
-  PanelDateTime panelClock = {0, 0, 0, 0, false};
-
-  // 1. Safety check: Ensure it matches the 12-byte frame size of a panel clock response
-  if (length < 12) return panelClock;
-
-  // 2. Verify frame integrity parameters: SOF ('S') and Header ('D', 'd')
-  if (incomingBuffer[0] != 0x53 || incomingBuffer[4] != 0x44 || incomingBuffer[5] != 0x64) {
-    return panelClock; 
-  }
-
-  // 3. Extract the raw hexadecimal payload bytes from their exact array slots
-  panelClock.year   = (int)incomingBuffer[6]; // Index 6: 0x1A -> 26 (2026)
-  panelClock.month  = (int)incomingBuffer[7]; // Index 7: 0x07 -> 7 (July)
-  panelClock.day    = (int)incomingBuffer[8]; // Index 8: 0x01 -> 1 (1st)
-  panelClock.minute = (int)incomingBuffer[9]; // Index 9: Live minute value
-  panelClock.isValid = true;
-
-  return panelClock;
-}
-
-
-
-
-   
 
 
 bool utilIsIncomingFrameValid(const byte* FrameBuffer, int totalLength) {
@@ -2721,9 +2815,6 @@ bool utilIsIncomingFrameValid(const byte* FrameBuffer, int totalLength) {
 
   return true; // Pass structural inspection cleanly!
 }
-
-
-
 
 
 
@@ -2755,34 +2846,27 @@ void utilSynchroniseClock() {
 
 
 
-int utilCalculateClockDrift(PanelDateTime panelTime) {
-  // 1. Structural Guard: Abort immediately if the incoming panel frame was malformed
+long utilCalculateClockDriftSeconds(PanelDateTime panelTime) {
   if (!panelTime.isValid) return -1;
 
-  // 2. Fetch the raw total seconds running on the ESP's local background clock
   time_t nowSeconds;
   time(&nowSeconds);
-
-  // 3. Pass the system seconds into the calendar compiler structure
   struct tm *timeStructure = localtime(&nowSeconds);
 
-  // 4. Extract the clean integer value for the current live network minute
-  int cachedDeviceMinute = timeStructure->tm_min;
+  struct tm panelTm = *timeStructure; 
   
-  // 5. Calculate the raw difference in minutes between the panel and the ESP
-  int driftMinutes = abs(panelTime.minute - cachedDeviceMinute);
+  panelTm.tm_year = (2000 + panelTime.year) - 1900; // tm_year tracks years elapsed since 1900
+  panelTm.tm_mon  = panelTime.month - 1;            // tm_mon is 0-indexed (0 = Jan)
+  panelTm.tm_mday = panelTime.day;
+  panelTm.tm_min  = panelTime.minute;
+  panelTm.tm_sec  = 0;                              // Assume 0 seconds on panel transmission anchor
 
-  // 6. Handle hour-wrapping boundaries gracefully
-  // (e.g., if panel says minute 59, but the ESP local clock says minute 01, drift is 2 mins, not 58)
-  if (driftMinutes > 30) {
-    driftMinutes = 60 - driftMinutes;
-  }
+  time_t panelSeconds = mktime(&panelTm);
 
-  return driftMinutes;
+  long absoluteDriftSeconds = abs((long)(nowSeconds - panelSeconds));
+
+  return absoluteDriftSeconds;
 }
-
-
-
 
 
 
@@ -2808,13 +2892,6 @@ void utilMaintainTelnetServer() {
   toTelnetClientSendLog("  IDS x64 BUS BRIDGE - WEMOS NETWORK TERMINAL     ");
   toTelnetClientSendLog("==================================================");
 }
-
-
-
-
-
-
-
 
 
 void utilLogCurrentSystemTime() {
