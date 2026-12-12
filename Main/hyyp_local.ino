@@ -8,6 +8,8 @@
 #include <PubSubClient.h> 
 #include <sys/time.h>
 #include <ArduinoJson.h>
+#include "secrets.h"
+
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
@@ -28,9 +30,18 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 /// make sure that char needs to be []
 
 
+// (Red wire) - VREF
+// (Yellow Wire) - Ground
+// (Purple wire) - Panel to HYYP - D4
+// (Blue Wire) - HYYP to Panel - D3
+
+
+
+
+
 // --- CONFIGURATION ---
-constexpr char ssid[] = "Hawk network";
-constexpr char password[] = "hawk-net";
+// constexpr char ssid[] = WIFI_SSID;
+// constexpr char password[] = WIFI_PASS;
 constexpr char otaName[] = "IDS-Network-Spy";
 constexpr uint16_t telnetPort = 23;
 
@@ -54,9 +65,6 @@ constexpr byte HARDWARE_AUTH_KEY[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
 
 
 
-
-
-
 WiFiClient espClient;           
 PubSubClient mqttClient(espClient); 
 WiFiServer telnetServer(telnetPort); // Instantiates the server container listening on Port 23
@@ -71,7 +79,7 @@ WiFiClient telnetClient;     // Active client instance renamed to match your new
 
 
 // ============================================================================
-//  OUTBOUND PROTOCOL CONFIGURATION (PANEL -> ESP)
+//  INBOUND PROTOCOL CONFIGURATION (PANEL -> ESP)
 // ============================================================================
 
 namespace PanelRxProtocol { //From panel
@@ -174,16 +182,27 @@ namespace PanelRxProtocol { //From panel
 
 
   // You can cleanly add other frames to the same file later without making new global namespaces!
-  namespace DiscoverTimeFrame {
+  namespace DiscoverDateFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Response)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x64; // 'd'
     constexpr int YearOffset       = 6;
     constexpr int MonthOffset      = 7;
     constexpr int DayOffset        = 8;
-    constexpr int MinuteOffset     = 9;
     constexpr int MaxFrameSize     = 12;
   }
+
+  namespace DiscoverTimeFrame {
+    constexpr byte MsgType       = 0x52; // 'R' (Read Response)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x74; // 't'
+    constexpr int HourOffset     = 6;
+    constexpr int MinuteOffset   = 7;
+    constexpr int SecondOffset   = 8;
+    constexpr int MaxFrameSize   = 12;
+  }
+
+
 
 
 
@@ -308,7 +327,7 @@ namespace PanelTxProtocol {
 
 
   // ⏰ DATE/CLOCK TIME SYNC QUERY ('R' + 'D' + 'd')
-  namespace DiscoverTimeFrame {
+  namespace DiscoverDateFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Request)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x64; // 'd'
@@ -316,6 +335,13 @@ namespace PanelTxProtocol {
     constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + d + VAL + CHK + 'd'
   }
 
+  namespace DiscoverTimeFrame {
+    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x74; // 't'
+    constexpr byte PayloadLength = 0x02;
+    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + t + VAL + CHK + 'd'
+  }
 
 
   namespace AuthChallengeFrame {
@@ -436,10 +462,8 @@ struct PartitionStatus {
 
 
 
-
-
 struct AlarmPanelStatus {
-  //PanelDateTime systemClock;
+  PanelDateTime panelClock;
   ZoneStatus zones[65];
   PartitionStatus partitions[9];
 };
@@ -449,13 +473,6 @@ AlarmPanelStatus currentPanelStatus;
 
 
 // end of current status structures
-
-
-
-
-
-
-
 
 
 struct DiscoverInitData {
@@ -474,10 +491,14 @@ struct PanelDateTime {
   byte year;
   byte month;
   byte day;
+  byte hour;
   byte minute;
-  bool isValid; // 5 bytes of total static stack storage space!
+  byte second;
+  bool isDateValid;
+  bool isTimeValid;
 };
 
+// RUAN
 
 
 struct DiscoverReportsAvailableData {
@@ -513,6 +534,7 @@ enum SystemState {
   STATE_AUTH_FAILED,
   STATE_NEED_AUTH,
   STATE_DEBUG_MODE,
+  STATE_TIME_SYNC,
 };
 
 
@@ -524,7 +546,8 @@ enum PanelResponseType {
   PANEL_RESP_DISCOVER_PARTITIONS_RECEIVED,    // 44 70 ('D''p') response -> Populates DiscoverPartitionsData
   PANEL_RESP_DISCOVER_STAY_PROFILES_RECEIVED, // 44 73 ('D''s') response -> Populates DiscoverStayProfilesData
   PANEL_RESP_DISCOVER_ZONES_RECEIVED,         // 44 5A ('D''Z') response -> Populates DiscoverZonesData
-  PANEL_RESP_DISCOVER_TIME_RECEIVED,          // 44 64 ('D''d') response -> Populates DiscoverTimeData
+  PANEL_RESP_DISCOVER_DATE_RECEIVED,          // 44 64 ('D''d') response -> Populates DiscoverTimeData
+  PANEL_RESP_DISCOVER_TIME_RECEIVED,          // 44 74 ('D''t') response -> Populates DiscoverTimeData
   
 
   PANEL_RESP_DISCOVER_REPORTS_NONE,           // 4E 05 ('N', 0x05) response
@@ -568,6 +591,7 @@ int rxIndex = 0;
 
 
 constexpr long MAX_CLOCK_DRIFT_SECONDS = 60;
+constexpr unsigned long STATE_WATCHDOG_TIMEOUT_MS = 30000;
 
 
 // Global Sequence Tracking Variables
@@ -656,6 +680,7 @@ void loop() {
   panelEngineCheckInboundTraffic(now);
   fromTelnetProcessCommands();
   panelEngineStateMachine(now);
+  panelEngineStateWatchdog(now);
 }
 
 
@@ -698,6 +723,37 @@ void initTimeSyncService() {
   timeClient.begin();
 
 }
+
+
+
+
+
+
+void panelEngineStateWatchdog(unsigned long now) {
+  static SystemState previousState = STATE_RUNNING_HEARTBEAT;
+  static unsigned long stateEnteredMs = 0;
+
+  if (currentSystemState != previousState) {
+    previousState = currentSystemState;
+    stateEnteredMs = now;
+    return;
+  }
+
+  if (currentSystemState > STATE_RUNNING_HEARTBEAT) {
+    if (now - stateEnteredMs > STATE_WATCHDOG_TIMEOUT_MS) {
+      waitingForPanelResponse = false;
+      currentSystemState = STATE_RUNNING_HEARTBEAT;
+      previousState = STATE_RUNNING_HEARTBEAT;
+      stateEnteredMs = now;
+    }
+  }
+}
+
+
+
+
+
+
 
 
 
@@ -763,14 +819,24 @@ void panelEngineStateMachine(unsigned long now) {
 
 
 
+
 void panelEngineManageTimeSync() {
   unsigned long now = millis();
-
 
   if (!localClockHasFirstSync) {
     return;
   }
 
+
+  if (currentSystemState == STATE_TIME_SYNC) {
+
+    if (now - lastPanelClockCheckTime >= 30000 ) {
+    currentSystemState = STATE_RUNNING_HEARTBEAT;
+    return;
+    }
+  }
+
+  
   if (panelClockRequiresSync) {
     toPanelSendTimeUpdate();
     panelClockRequiresSync = false;
@@ -778,14 +844,28 @@ void panelEngineManageTimeSync() {
   }
 
 
+  if (currentSystemState == STATE_TIME_SYNC) {
+    if (!waitingForPanelResponse && !currentPanelStatus.panelClock.isTimeValid && currentPanelStatus.panelClock.isDateValid) {
+      toPanelSendTimeSyncQuery();
+    }
+    return;
+  }
+
   if (now - lastPanelClockCheckTime <= panelClockCheckIntervalMs) {
     return;
   }
 
   lastPanelClockCheckTime = now;
-  toPanelSendTimeSyncQuery();
-
+  currentPanelStatus.panelClock.isTimeValid = false;
+  currentPanelStatus.panelClock.isDateValid = false;
+  currentSystemState = STATE_TIME_SYNC;
+  toPanelSendDateSyncQuery();
 }
+
+
+
+
+
 
 
 
@@ -1084,16 +1164,28 @@ void panelEngineWaitForAuth() {
       break;
     }
 
-    case PANEL_RESP_DISCOVER_TIME_RECEIVED:{
-      if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
-        PanelDateTime currentPanelTime = fromPanelParseTimeResponse(buffer, length);
-        int measuredDrift = utilCalculateClockDriftSeconds(currentPanelTime);
+    case PANEL_RESP_DISCOVER_TIME_RECEIVED: {
+      if (currentSystemState == STATE_TIME_SYNC) {
+        fromPanelParseTimeResponse(buffer, length, currentPanelStatus.panelClock);
+        long measuredDrift = utilCalculateClockDriftSeconds(currentPanelStatus.panelClock);
         if (measuredDrift > MAX_CLOCK_DRIFT_SECONDS) {
           panelClockRequiresSync = true;
-          break; 
         }
+        currentSystemState = STATE_RUNNING_HEARTBEAT;
+        waitingForPanelResponse = false;
       }
-      break; 
+      break;
+    }
+
+
+
+
+    case PANEL_RESP_DISCOVER_DATE_RECEIVED: {
+      if (currentSystemState == STATE_TIME_SYNC) {
+        fromPanelParseDateResponse(buffer, length, currentPanelStatus.panelClock);
+        waitingForPanelResponse = false;
+      }
+      break;
     }
 
       
@@ -1260,13 +1352,20 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   }
 
 
-  // Match 'R' + 'D' + 'd' -> Panel responded with its internal Date/Time values
+  // Match 'R' + 'D' + 'd' -> Panel responded with its internal Date values
+  if (msgType == PanelRxProtocol::DiscoverDateFrame::MsgType &&
+      commandType == PanelRxProtocol::DiscoverDateFrame::CommandType && 
+      commandCode == PanelRxProtocol::DiscoverDateFrame::CommandCode) {
+      return PANEL_RESP_DISCOVER_DATE_RECEIVED;       
+  }
+
+
+    // Match 'R' + 'D' + 't' -> Panel responded with its internal Time values
   if (msgType == PanelRxProtocol::DiscoverTimeFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverTimeFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverTimeFrame::CommandCode) {
-    return PANEL_RESP_DISCOVER_TIME_RECEIVED;
+      return PANEL_RESP_DISCOVER_TIME_RECEIVED;       
   }
-
 
 // Match 'H' + 'N' + 0x05 -> Panel reports its event queue is completely empty
 
@@ -1608,6 +1707,21 @@ void toPanelSendTimeSyncQuery() {
   toPanelSendData(txBuffer);
 }
 
+
+void toPanelSendDateSyncQuery() {
+  toPanelQueueAuthChallenge();
+
+  byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
+
+  txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverDateFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::DiscoverDateFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::DiscoverDateFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::DiscoverDateFrame::CommandCode;
+
+  utilFinaliseFrame(txBuffer);
+  toPanelSendData(txBuffer);
+}
 
 
 
@@ -2047,29 +2161,35 @@ ParsedAlarmEvent fromPanelParseTelemetryEvent(const byte* buffer) {
 
 
 
-PanelDateTime fromPanelParseTimeResponse(const byte* incomingBuffer, int length) {
-  PanelDateTime panelClock = {0, 0, 0, 0, false};
-
-  int requiredMinimum = PanelRxProtocol::DiscoverTimeFrame::MinuteOffset + 1;
+void fromPanelParseTimeResponse(const byte* incomingBuffer, int length, PanelDateTime& panelClock) {
+  int requiredMinimum = PanelRxProtocol::DiscoverTimeFrame::SecondOffset + 1;
   if (incomingBuffer == NULL || length < requiredMinimum) {
-    return panelClock;
+    panelClock.isTimeValid = false;
+    return;
   }
 
-  panelClock.year    = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::YearOffset];
-  panelClock.month   = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::MonthOffset];
-  panelClock.day     = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::DayOffset];
-  panelClock.minute  = (int)incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::MinuteOffset];
-  panelClock.isValid = true;
-
-  return panelClock;
+  panelClock.hour        = incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::HourOffset];
+  panelClock.minute      = incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::MinuteOffset];
+  panelClock.second      = incomingBuffer[PanelRxProtocol::DiscoverTimeFrame::SecondOffset];
+  panelClock.isTimeValid = true;
 }
 
 
 
 
 
+void fromPanelParseDateResponse(const byte* incomingBuffer, int length, PanelDateTime& panelClock) {
+  int requiredMinimum = PanelRxProtocol::DiscoverDateFrame::DayOffset + 1;
+  if (incomingBuffer == NULL || length < requiredMinimum) {
+    panelClock.isDateValid = false;
+    return;
+  }
 
-
+  panelClock.year        = incomingBuffer[PanelRxProtocol::DiscoverDateFrame::YearOffset];
+  panelClock.month       = incomingBuffer[PanelRxProtocol::DiscoverDateFrame::MonthOffset];
+  panelClock.day         = incomingBuffer[PanelRxProtocol::DiscoverDateFrame::DayOffset];
+  panelClock.isDateValid = true;
+}
 
 
 
@@ -2115,6 +2235,12 @@ bool preparePinSubmission(byte* FrameBuffer, byte currentSequenceID, const char*
 // ============================================================================
 //  UTILITY FUNCTIONS
 // ============================================================================
+
+
+
+
+
+
 
 
 void utilLogRawFrame(const String& direction, const byte* frame, int frameSize) {
@@ -2846,8 +2972,9 @@ void utilSynchroniseClock() {
 
 
 
+
 long utilCalculateClockDriftSeconds(PanelDateTime panelTime) {
-  if (!panelTime.isValid) return -1;
+  if (!panelTime.isDateValid || !panelTime.isTimeValid) return -1;
 
   time_t nowSeconds;
   time(&nowSeconds);
@@ -2858,8 +2985,10 @@ long utilCalculateClockDriftSeconds(PanelDateTime panelTime) {
   panelTm.tm_year = (2000 + panelTime.year) - 1900; // tm_year tracks years elapsed since 1900
   panelTm.tm_mon  = panelTime.month - 1;            // tm_mon is 0-indexed (0 = Jan)
   panelTm.tm_mday = panelTime.day;
+  panelTm.tm_hour = panelTime.hour;
   panelTm.tm_min  = panelTime.minute;
-  panelTm.tm_sec  = 0;                              // Assume 0 seconds on panel transmission anchor
+  panelTm.tm_sec  = panelTime.second;
+  panelTm.tm_isdst = -1;
 
   time_t panelSeconds = mktime(&panelTm);
 
@@ -2867,6 +2996,7 @@ long utilCalculateClockDriftSeconds(PanelDateTime panelTime) {
 
   return absoluteDriftSeconds;
 }
+
 
 
 
