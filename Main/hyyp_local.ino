@@ -146,19 +146,28 @@ namespace PanelRxProtocol { //From panel
 
 
   namespace DiscoverLogFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Response)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x4C; // 'L'
-    
+    constexpr byte MsgType            = 0x52; // 'R'
+    constexpr byte CommandType        = 0x44; // 'D'
+    constexpr byte CommandCode        = 0x4C; // 'L'
+    constexpr byte EmptyLength        = 0x03; // 3 payload bytes ('D' + 'L' + 0x00)
+    constexpr byte EventPayloadLength = 0x0B; // 11 payload bytes ('D' + 'L' + 9 event bytes)
+    constexpr int  MinEventFrameSize  = 18;   // S + R + SEQ + 0x0B + D + L + 9 data + VAL + CHK + 'd'
 
-    constexpr byte EmptyLength   = 0x03; // Size marker when line is a flat idle pulse
-    constexpr int MaxFrameSize   = 64;   // Safe max buffer limit for dense event drops //TBC
-
-
-//🚨 INCOMPLETE PROTOCOL DEFINITION:
-
-
+    constexpr int YearOffset          = 6;
+    constexpr int MonthOffset         = 7;
+    constexpr int DayOffset           = 8;
+    constexpr int HourOffset          = 9;
+    constexpr int MinuteOffset        = 10;
+    constexpr int SecondOffset        = 11;
+    constexpr int EventCodeOffset     = 12;
+    constexpr int EventTargetOffset   = 13;
+    constexpr int EventStateOffset    = 14;
   }
+
+
+
+
+  
   // 📡 DEVICE READY / KEEP-ALIVE CONFIRMATIONS ('SH' + 'N')
   namespace DiscoverReportsNoneFrame {
     constexpr byte MsgType       = 0x48; // 'H' (Handshake Status)
@@ -169,21 +178,29 @@ namespace PanelRxProtocol { //From panel
 
 
   namespace DiscoverReportsAvailableFrame {
-    constexpr byte MsgType         = 0x72; // 'r' (Lowercase 'r' identifies hardware specs)
-    constexpr byte CommandType     = 0x44; // 'D'
-    constexpr byte CommandCode     = 0x52; // 'R' (Reports)
-    constexpr int MaxFrameSize     = 25;   // Rigid 25-byte wire size limit (7 overhead + 18 payload)
-    
+    constexpr byte MsgType            = 0x72; // 'r' (Inbound Contact ID report frame)
+    constexpr byte CommandType        = 0x44; // 'D'
+    constexpr byte CommandCode        = 0x52; // 'R' (Reports)
+    constexpr byte PayloadLength      = 0x12; // 18 payload bytes ('D' + 'R' + 16 Contact ID nibbles)
+    constexpr int  MaxFrameSize       = 25;   // S + r + SEQ + 0x12 + D + R + 16 data + VAL + CHK + 'd'
 
-    constexpr int PayloadStartOffset = 6;    // Index where the 16 static profile bytes begin
-    constexpr int PayloadTotalBytes  = 16;   // Total block length of the unverified data
-//🚨 INCOMPLETE PROTOCOL DEFINITION:
-
+    // Ademco Contact ID DTMF Digit Offsets (0x01..0x09 = '1'..'9', 0x0A = '0')
+    constexpr int  AccountOffset      = 6;    // 4 digits: Bytes 6..9  (e.g. 0A 0A 0A 01 -> "0001")
+    constexpr int  AccountLen         = 4;
+    constexpr int  MessageTypeOffset  = 10;   // 2 digits: Bytes 10..11 (01 08 -> "18" Contact ID)
+    constexpr int  MessageTypeLen     = 2;
+    constexpr int  EventStateOffset = 12; // 1 digit: Byte 12 (01 = Event/Opening, 03 = Restore/Closing)
+    constexpr int  EventCodeOffset    = 13;   // 3 digits: Bytes 13..15 (e.g. 04 04 01 -> 441 Stay Arm/Disarm)
+    constexpr int  EventCodeLen       = 3;
+    constexpr int  PartitionOffset    = 16;   // 2 digits: Bytes 16..17 (e.g. 0A 01 -> Partition 01)
+    constexpr int  PartitionLen       = 2;
+    constexpr int  UserOrZoneOffset   = 18;   // 3 digits: Bytes 18..20 (e.g. 0A 0A 02 -> User 002 / Zone)
+    constexpr int  UserOrZoneLen      = 3;
+    constexpr int  CidChecksumOffset  = 21;   // 1 digit:  Byte 21 (Contact ID checksum digit)
   }
 
 
 
-  // You can cleanly add other frames to the same file later without making new global namespaces!
   namespace DiscoverDateFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Response)
     constexpr byte CommandType   = 0x44; // 'D'
@@ -250,7 +267,7 @@ namespace PanelRxProtocol { //From panel
 
 
 
-
+// ruan !!
   // 📡 HANDSHAKE GENERAL ACKNOWLEDGMENTS ('SH')
   namespace HandshakeStatusFrame {
     constexpr byte MsgType                 = 0x48; // 'H' (Handshake Status)
@@ -504,6 +521,7 @@ struct ZoneStatus {
 
 struct PartitionStatus {
   uint8_t partitionNumber;    // 1-indexed human partition number (1 to 8)
+  byte activeStayProfile;
   bool allocatedZones[65];    // 1-indexed: allocatedZones[1] corresponds to Zone 1 (index 0 unused)
   bool hasPin;
   bool isAlarming;
@@ -520,13 +538,15 @@ struct StayProfileZones {
 
 
 
-
-
-
-
-
-
-// end of current status structures
+struct PanelContactIdReport {
+  char account[5];        // 4-digit account string + null terminator (e.g. "0001")
+  int  messageType;       // 2-digit identifier (e.g. 18 = Ademco Contact ID)
+  int  eventState; // 1 = Event / Opening (Disarm/Alarm), 3 = Restore / Closing (Arm/Restore)
+  int  eventCode;         // 3-digit Contact ID event code (e.g. 441 = Stay Arm/Disarm, 401 = Away, 130 = Burglary)
+  int  partitionNumber;   // 2-digit partition number (e.g. 1..8)
+  int  userOrZoneNumber;  // 3-digit user, zone, or stay-profile code (e.g. 2 = User 2, 132 = Stay Profile 2)
+  char summary[80];       // Human-readable decoded summary
+};
 
 
 
@@ -563,6 +583,19 @@ struct ParsedAlarmEvent {
 };
 
 
+struct PanelLogEvent {
+  PanelDateTime timestamp;
+  byte eventCode;
+  byte eventTarget;
+  byte eventState;
+
+  // Decoded 1-indexed targets (0 = not applicable)
+  int partitionNumber;
+  int stayProfileNumber;
+  int zoneNumber;
+  char summary[80];
+};
+
 struct AlarmPanelStatus {
   PanelDateTime panelClock;
   byte initStatusByte;
@@ -575,8 +608,9 @@ struct AlarmPanelStatus {
   PartitionStatus partitions[9];      // 1-indexed: partitions[1] corresponds to Partition 1 (index 0 unused)
   StayProfileZones stayProfiles[5];   // 1-indexed: stayProfiles[1] corresponds to Stay Profile 1 (index 0 unused)
 };
-
 AlarmPanelStatus currentPanelStatus;
+
+
 enum SystemState {
   STATE_BOOT_DISCOVERY,
   STATE_INITIAL_AUTH,
@@ -608,7 +642,7 @@ enum PanelResponseType {
   
 
   PANEL_RESP_DISCOVER_REPORTS_NONE,           // 4E 05 ('N', 0x05) response
-  PANEL_RESP_DISCOVER_REPORTS_AVAILABLE,
+  PANEL_RESP_DISCOVER_REPORTS_RECEIVED,
   PANEL_RESP_STATUS_NORMAL,                   // 44 4C 00 ('D''L', 0x00) response
   PANEL_RESP_STATUS_ALERT_EVENT,              // 44 4C ('D''L') with zone flags
   PANEL_RESP_ZONE_STATUS_RECEIVED,            // 53 55 ('S''U') response (Zone Update)
@@ -627,7 +661,15 @@ enum PanelResponseType {
 };
 
 
+enum HeartbeatStep {
+  HB_STEP_DISCOVER_LOG,     // 44 4C (DL)
+  HB_STEP_DISCOVER_REPORTS,     // 44 52 (DR)
+  HB_STEP_PANEL_STATUS,         // 53 4E (SN)
+  HB_STEP_ZONE_STATUS,          // 53 55 (SU)
+  HB_STEP_COUNT                 // Wrap-around sentinel (always last)
+};
 
+HeartbeatStep nextHeartbeatStep = HB_STEP_DISCOVER_LOG;
 
 
 
@@ -817,6 +859,15 @@ void panelEngineStateWatchdog(unsigned long now) {
 
 
 
+void panelEngineDoFullResync() {
+  syncBlockPageIndex        = 0x00;
+  directoryPageSyncComplete = false;
+  settingsPageSyncComplete  = false;
+  zonePageSyncComplete      = false;
+  zoneSyncNeedsAuthNext     = true;
+  waitingForPanelResponse   = false;
+  currentSystemState        = STATE_BOOT_DISCOVERY;
+}
 
 
 
@@ -1019,23 +1070,36 @@ void panelEngineHandleStayProfileSync() {
 
 void panelEngineHandleHeartbeat(unsigned long now) {
   if (waitingForPanelResponse) return;
+
   if (now - lastHeartbeatTime >= heartbeatIntervalMs) {
     lastHeartbeatTime = now;
 
-    if (!sendDeviceReadyNext) {
-      toPanelSendDiscoverLog();   // Call DL sender function
-      sendDeviceReadyNext = true;        // Toggle gate for the next cycle
-      return;
-    }
-    if (sendDeviceReadyNext) {
-      toPanelSendDiscoverReports(); // Call DR sender function
-      sendDeviceReadyNext = false;       // Toggle gate for the next cycle
-      return;
+    HeartbeatStep currentStep = nextHeartbeatStep;
+    nextHeartbeatStep = static_cast<HeartbeatStep>((nextHeartbeatStep + 1) % HB_STEP_COUNT);
+
+    switch (currentStep) {
+      case HB_STEP_DISCOVER_LOG:
+        toPanelSendDiscoverLog();
+        break;
+
+      case HB_STEP_DISCOVER_REPORTS:
+        toPanelSendDiscoverReports();
+        break;
+
+      case HB_STEP_PANEL_STATUS:
+        toPanelSendDiscoverPanelStatus();
+        break;
+
+      case HB_STEP_ZONE_STATUS:
+        toPanelSendDiscoverZoneStatus();
+        break;
+
+      default:
+        nextHeartbeatStep = HB_STEP_DISCOVER_LOG;
+        break;
     }
   }
 }
-
-
 
 
 
@@ -1176,7 +1240,6 @@ void panelEngineWaitForAuth() {
       // 1. Flat Sequential Advancement Ladder (Cycles from 0x00 up to 0x03)
       if (syncBlockPageIndex < (PanelTxProtocol::DiscoverStayProfilesFrame::StayProfileCount - 1)) {
         syncBlockPageIndex++; // Step forward to request the next settings index page next turn
-        toPanelSendAuthChallenge();
       } else {
         settingsPageSyncComplete = true; // All 4 pages loaded, flag completion for the next manager turn
       }
@@ -1186,10 +1249,6 @@ void panelEngineWaitForAuth() {
       break;
     }
 
-
-
-
-  
 
 
     case PANEL_RESP_DISCOVER_ZONES_RECEIVED: {
@@ -1266,12 +1325,24 @@ void panelEngineWaitForAuth() {
     }
 
 
-   case PANEL_RESP_DISCOVER_REPORTS_AVAILABLE:{
-      
+    case PANEL_RESP_DISCOVER_REPORTS_RECEIVED: {
+      if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
+        break;
+      }
 
-      currentSystemState =  STATE_ACK_REPORT;
+      PanelContactIdReport cidReport;
+      if (fromPanelParseDiscoverReport(buffer, length, cidReport)) {
+        char logLine[128];
+        snprintf(logLine, sizeof(logLine), "fromPANEL: [DR CID Acct:%s] %s",
+                 cidReport.account, cidReport.summary);
+        toTelnetClientSendLog(logLine);
+      }
+
+      currentSystemState = STATE_ACK_REPORT;
+      waitingForPanelResponse = false;
       break;
-   }
+    }
+
 
 
    case PANEL_RESP_STATUS_NORMAL:{
@@ -1280,31 +1351,26 @@ void panelEngineWaitForAuth() {
 
 
 
-    case PANEL_RESP_STATUS_ALERT_EVENT:{
-      if (currentSystemState == STATE_RUNNING_HEARTBEAT) {
-        
-        ParsedAlarmEvent currentEvent = fromPanelParseTelemetryEvent(buffer);    
-        String jsonOutput = utilGenerateTelemetryJson(buffer, currentEvent);
-  
-        toTelnetClientSendLog("fromPANEL: [EVENT] " + currentEvent.fullSummary);
-        toTelnetClientSendLog("JSON STREAM: " + jsonOutput);
-        currentSystemState =  STATE_ACK_LOG;
-        // 4. AUTOMATED BUS GATEWAY INTERLOCK RELEASE
-        waitingForPanelResponse = false; 
-        break;
-      }
-      break;
-    }
-
-
-    case PANEL_RESP_ZONE_STATUS_RECEIVED: {
+    case PANEL_RESP_STATUS_ALERT_EVENT: {
       if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
         break;
       }
-      fromPanelParseZoneStatus(buffer, length);
+
+      PanelLogEvent logEvent;
+      if (fromPanelParseDiscoverLog(buffer, length, logEvent)) {
+        char logLine[128];
+        snprintf(logLine, sizeof(logLine), "fromPANEL: [DL 20%02u-%02u-%02u %02u:%02u:%02u] %s",
+                 logEvent.timestamp.year, logEvent.timestamp.month, logEvent.timestamp.day,
+                 logEvent.timestamp.hour, logEvent.timestamp.minute, logEvent.timestamp.second,
+                 logEvent.summary);
+        toTelnetClientSendLog(logLine);
+      }
+
+      currentSystemState = STATE_ACK_LOG;
       waitingForPanelResponse = false;
       break;
     }
+
 
 
 
@@ -1444,7 +1510,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandType == PanelRxProtocol::DiscoverReportsAvailableFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverReportsAvailableFrame::CommandCode) {
     
-    return PANEL_RESP_DISCOVER_REPORTS_AVAILABLE;
+    return PANEL_RESP_DISCOVER_REPORTS_RECEIVED;
   }
 
 
@@ -1557,7 +1623,7 @@ void toPanelSendDiscoverReports() {
 
 void toPanelSendDiscoverPanelStatus() {
   toPanelQueueAuthChallenge();
-  
+
   byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
@@ -1740,6 +1806,8 @@ void toPanelSendTimeUpdate() {
 
 
 void toPanelSendLogAck() {
+  if (waitingForPanelResponse) return;
+
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
@@ -1750,10 +1818,12 @@ void toPanelSendLogAck() {
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
+  
 }
 
 
 void toPanelSendReportAck() {
+  if (waitingForPanelResponse) return;
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
@@ -1764,6 +1834,8 @@ void toPanelSendReportAck() {
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
+  waitingForPanelResponse = false;
+  currentSystemState = STATE_RUNNING_HEARTBEAT;
 }
 
 
@@ -1969,84 +2041,144 @@ void utilScramblePin(byte* targetBuffer, int startOffset, const char* rawPin) {
 
 
 
+/// Start the actual parsers here! VVV
 
 
 
 
 
 
+// Helper: converts a sequence of Contact ID DTMF nibbles (0x01..0x09 = 1..9, 0x0A = 0) to an integer
 
 
-ParsedAlarmEvent fromPanelParseTelemetryEvent(const byte* buffer) {
-  ParsedAlarmEvent ev;
-  
-  // 1. Extract raw 4-byte telemetry vector using explicit frame array index slots
-  ev.actionModifier   = buffer[12];
-  ev.rawPartitionByte = buffer[13];
-  ev.familyCode     = buffer[14];
-  ev.parameter        = buffer[15];
-
-  // 2. Decode Split-Nibble Register at Index 13 (Partition ID & Profile Number)
-  // Low 4 bits isolate Partition (0=P1, 1=P2, 2=P3, 3=P4)
-  ev.partitionId   = (ev.rawPartitionByte & 0x0F) + 1; 
-  ev.partitionName = "Partition " + String(ev.partitionId);
-
-  // High 4 bits track the Profile Number shift (0=Profile 1, 1=Profile 2, etc.)
-  ev.stayProfileNum = (ev.rawPartitionByte >> 4) + 1;
-
-  // 3. Decode the Core Family Anchor Matrix (Index 14)
-  switch (ev.familyCode) {
-    case 0x83: ev.familyName = "Stay Armed Profiles"; break;
-    case 0x82: ev.familyName = "Away Arming and Transits"; break;
-    case 0x84: ev.familyName = "Stay and Go Operations"; break;
-    case 0x03: ev.familyName = "Bypassed Arming Finality"; break;
-    case 0x01: ev.familyName = "Disarmed / Idle State"; break;
-    default:   ev.familyName = "Unknown Family Anchor (" + String(ev.familyCode, HEX) + ")"; break;
+bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactIdReport& outReport) {
+  if (buffer == NULL || length < PanelRxProtocol::DiscoverReportsAvailableFrame::MaxFrameSize) {
+    return false;
   }
 
-  // 4. Decode the Action Modifier Matrix (Index 12)
-  switch (ev.actionModifier) {
-    case 0x55: ev.actionName = "Countdown Commenced / In Progress"; break;
-    case 0x02: ev.actionName = "Transition Cancelled / Aborted"; break;
-    case 0x00: ev.actionName = "State Concluded / Locked Secure"; break;
-    case 0x07: ev.actionName = "Armed Secure with Active Bypass"; break;
-    case 0x36: ev.actionName = "Disarm Successfully Executed from Stay"; break;
-    default:   ev.actionName = "Modifier Context (" + String(ev.actionModifier, HEX) + ")"; break;
-  }
+  memset(&outReport, 0, sizeof(PanelContactIdReport));
 
-  // 5. Build Human-Readable Combined Summary Sentence
-  if (ev.familyCode == 0x01 && ev.actionModifier == 0x36) {
-    ev.fullSummary = ev.partitionName + ": Fully Disarmed from Stay State";
-  } 
-  else if (ev.familyCode == 0x01 && ev.actionModifier == 0x02) {
-    // Parameter 0x83 isolates a standard Disarm from Away from a countdown cancel
-    if (ev.parameter == 0x83) {
-      ev.fullSummary = ev.partitionName + ": Fully Disarmed from Away State";
-    } else {
-      ev.fullSummary = ev.partitionName + ": Active Exit Countdown Cancelled/Aborted";
+  // Decode 4-digit account string (preserving leading zeros, e.g. "0001")
+  for (int i = 0; i < PanelRxProtocol::DiscoverReportsAvailableFrame::AccountLen; i++) {
+    int digit = buffer[PanelRxProtocol::DiscoverReportsAvailableFrame::AccountOffset + i] % 10;
+    outReport.account[i] = '0' + digit;
+  }
+  outReport.account[4] = '\0';
+
+  outReport.messageType = utilDecodeContactIdDigits(
+      buffer,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::MessageTypeOffset,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::MessageTypeLen);
+
+  outReport.eventState = utilDecodeContactIdDigits(
+      buffer,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::EventStateOffset,
+      1);
+
+  outReport.eventCode = utilDecodeContactIdDigits(
+      buffer,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::EventCodeOffset,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::EventCodeLen);
+
+  outReport.partitionNumber = utilDecodeContactIdDigits(
+      buffer,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::PartitionOffset,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::PartitionLen);
+
+  outReport.userOrZoneNumber = utilDecodeContactIdDigits(
+      buffer,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::UserOrZoneOffset,
+      PanelRxProtocol::DiscoverReportsAvailableFrame::UserOrZoneLen);
+
+  const char* stateLabel = (outReport.eventState == 3) ? "Restore/Close" : "Event/Open";
+
+  switch (outReport.eventCode) {
+    case 401: { // Away Arm / Disarm by User
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "P%d %s (Away) by User %d",
+               outReport.partitionNumber,
+               (outReport.eventState == 3) ? "Armed Away" : "Disarmed",
+               outReport.userOrZoneNumber);
+      break;
+    }
+
+    case 406: { // Alarm Canceled by User
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "P%d Alarm Canceled by User %d",
+               outReport.partitionNumber, outReport.userOrZoneNumber);
+      break;
+    }
+
+    case 136: { // Outdoor / Perimeter Burglary Zone Alarm
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "P%d Perimeter Burglary %s on Zone %d",
+               outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
+      break;
+    }
+
+
+    case 441: { // Stay Arm / Disarm
+      if (outReport.eventState == 3 && outReport.userOrZoneNumber >= 131 && outReport.userOrZoneNumber <= 134) {
+        int stayProfile = outReport.userOrZoneNumber - 130;
+        snprintf(outReport.summary, sizeof(outReport.summary),
+                 "P%d Stay Armed (Profile %d)",
+                 outReport.partitionNumber, stayProfile);
+      } else {
+        snprintf(outReport.summary, sizeof(outReport.summary),
+                 "P%d %s (Stay) by User %d",
+                 outReport.partitionNumber,
+                 (outReport.eventState == 3) ? "Stay Armed" : "Disarmed",
+                 outReport.userOrZoneNumber);
+      }
+      break;
+    }
+
+    case 130: { // Burglary Zone Alarm
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "P%d Burglary %s on Zone %d",
+               outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
+      break;
+    }
+
+    case 137: { // Tamper
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "P%d Tamper %s on Zone %d",
+               outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
+      break;
+    }
+
+    case 570: { // Zone Bypass / Unbypass
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "P%d Zone %d %s",
+               outReport.partitionNumber, outReport.userOrZoneNumber,
+               (outReport.eventState == 3) ? "Unbypassed" : "Bypassed");
+      break;
+    }
+
+    case 301: { // AC Mains Loss / Restore
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "System AC Power %s",
+               (outReport.eventState == 3) ? "Restored" : "Lost");
+      break;
+    }
+
+    case 302: { // System Battery Low / Restore
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "System Battery %s",
+               (outReport.eventState == 3) ? "Restored" : "Low");
+      break;
+    }
+
+    default: {
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "CID %d.%03d (%s) P%d Target %03d",
+               outReport.eventState, outReport.eventCode, stateLabel,
+               outReport.partitionNumber, outReport.userOrZoneNumber);
+      break;
     }
   }
-  else if (ev.familyCode == 0x82 && ev.actionModifier == 0x55) {
-    ev.fullSummary = ev.partitionName + ": Away Arm Exit Countdown Commenced";
-  }
-  else if (ev.familyCode == 0x82 && ev.actionModifier == 0x00) {
-    ev.fullSummary = ev.partitionName + ": Fully Away Armed (Standard Complete)";
-  }
-  else if (ev.familyCode == 0x84 && ev.actionModifier == 0x55) {
-    ev.fullSummary = ev.partitionName + ": 'Stay and Go' Exit Countdown Commenced";
-  }
-  else if (ev.familyCode == 0x03 && ev.actionModifier == 0x07) {
-    ev.fullSummary = ev.partitionName + ": Fully Away Armed (With Active Zone Bypass)";
-  }
-  else if (ev.familyCode == 0x83) {
-    // Uses the high-nibble dynamic profile result instead of hardcoded checks
-    ev.fullSummary = ev.partitionName + ": Fully Stay Armed (Profile " + String(ev.stayProfileNum) + ")";
-  }
-  else {
-    ev.fullSummary = ev.partitionName + " Status Update (Mod:0x" + String(ev.actionModifier, HEX) + " Fam:0x" + String(ev.familyCode, HEX) + ")";
-  }
 
-  return ev;
+  return true;
 }
 
 
@@ -2054,7 +2186,140 @@ ParsedAlarmEvent fromPanelParseTelemetryEvent(const byte* buffer) {
 
 
 
-/// Start the actual parsers here! VVV
+
+
+
+bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& outEvent) {
+  if (buffer == NULL || length < PanelRxProtocol::DiscoverLogFrame::MinEventFrameSize) {
+    return false;
+  }
+
+  memset(&outEvent, 0, sizeof(PanelLogEvent));
+
+  outEvent.timestamp.year        = buffer[PanelRxProtocol::DiscoverLogFrame::YearOffset];
+  outEvent.timestamp.month       = buffer[PanelRxProtocol::DiscoverLogFrame::MonthOffset];
+  outEvent.timestamp.day         = buffer[PanelRxProtocol::DiscoverLogFrame::DayOffset];
+  outEvent.timestamp.hour        = buffer[PanelRxProtocol::DiscoverLogFrame::HourOffset];
+  outEvent.timestamp.minute      = buffer[PanelRxProtocol::DiscoverLogFrame::MinuteOffset];
+  outEvent.timestamp.second      = buffer[PanelRxProtocol::DiscoverLogFrame::SecondOffset];
+  outEvent.timestamp.isDateValid = true;
+  outEvent.timestamp.isTimeValid = true;
+
+  outEvent.eventCode   = buffer[PanelRxProtocol::DiscoverLogFrame::EventCodeOffset];
+  outEvent.eventTarget = buffer[PanelRxProtocol::DiscoverLogFrame::EventTargetOffset];
+  outEvent.eventState  = buffer[PanelRxProtocol::DiscoverLogFrame::EventStateOffset];
+
+  switch (outEvent.eventCode) {
+    case 0x00: { // Partition Away Armed
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      outEvent.partitionNumber   = partNum;
+      outEvent.stayProfileNumber = 0;
+
+      if (partNum >= 1 && partNum <= 8) {
+        currentPanelStatus.partitions[partNum].activeStayProfile = 0;
+        utilRecalculateStayBypassedZones();
+      }
+
+      snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Away Armed", partNum);
+      break;
+    }
+
+    case 0x01: { // Partition Stay Armed (both initial 0x01 and profile-switch 0x83)
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int profNum = ((outEvent.eventTarget >> 4) & 0x0F) + 1;
+      outEvent.partitionNumber   = partNum;
+      outEvent.stayProfileNumber = profNum;
+
+      if (partNum >= 1 && partNum <= 8) {
+        currentPanelStatus.partitions[partNum].activeStayProfile = profNum;
+      }
+
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Partition %d Stay Armed (Profile %d)", partNum, profNum);
+      utilRecalculateStayBypassedZones();
+      break;
+    }
+
+    case 0x02: { // Partition Away Disarmed
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      outEvent.partitionNumber   = partNum;
+      outEvent.stayProfileNumber = 0;
+
+      if (partNum >= 1 && partNum <= 8) {
+        currentPanelStatus.partitions[partNum].activeStayProfile = 0;
+        utilRecalculateStayBypassedZones();
+      }
+
+      snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Disarmed (Away)", partNum);
+      break;
+    }
+
+    case 0x03: { // Partition Alarm Canceled / Reset
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      outEvent.partitionNumber = partNum;
+      snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Alarm Canceled", partNum);
+      break;
+    }
+
+    case 0x05: { // Partition Zone Alarm Triggered
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int zoneNum = outEvent.eventState + 1;
+      outEvent.partitionNumber = partNum;
+      outEvent.zoneNumber      = zoneNum;
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Partition %d Alarm Triggered (Zone %d)", partNum, zoneNum);
+      break;
+    }
+
+    case 0x06: { // Partition Zone Alarm Restored
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int zoneNum = outEvent.eventState + 1;
+      outEvent.partitionNumber = partNum;
+      outEvent.zoneNumber      = zoneNum;
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Partition %d Alarm Restored (Zone %d)", partNum, zoneNum);
+      break;
+    }
+
+    case 0x36: { // Partition Stay Disarmed
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      outEvent.partitionNumber   = partNum;
+      outEvent.stayProfileNumber = 0;
+
+      if (partNum >= 1 && partNum <= 8) {
+        currentPanelStatus.partitions[partNum].activeStayProfile = 0;
+        utilRecalculateStayBypassedZones();
+      }
+
+      snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Disarmed (Stay)", partNum);
+      break;
+    }
+
+    case 0x41: { // Zone Bypass / Unbypass
+      int zoneNum = outEvent.eventTarget + 1;
+      bool isBypassed = (outEvent.eventState == 0x01);
+      outEvent.zoneNumber = zoneNum;
+
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Zone %d %s", zoneNum, isBypassed ? "Bypassed" : "Unbypassed");
+      break;
+    }
+
+    default: {
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Event Code=0x%02X Target=0x%02X State=0x%02X",
+               outEvent.eventCode, outEvent.eventTarget, outEvent.eventState);
+      break;
+    }
+  }
+
+
+  return true;
+}
+
+
+
+
 
 
 void fromPanelParseZoneStatus(const byte* frame, int length) {
@@ -3179,6 +3444,49 @@ long utilCalculateClockDriftSeconds(PanelDateTime panelTime) {
 
 
 
+
+
+void utilRecalculateStayBypassedZones() {
+  for (int z = 1; z <= 64; z++) {
+    bool stayBypassed = false;
+
+    for (int p = 1; p <= 8; p++) {
+      byte profNum = currentPanelStatus.partitions[p].activeStayProfile;
+      if (profNum >= 1 && profNum <= 4 &&
+          currentPanelStatus.partitions[p].allocatedZones[z] &&
+          currentPanelStatus.stayProfiles[profNum].bypassedZones[z]) {
+        stayBypassed = true;
+        break;
+      }
+    }
+
+    currentPanelStatus.zones[z].isStayBypassed = stayBypassed;
+  }
+}
+
+
+
+int utilDecodeContactIdDigits(const byte* buffer, int offset, int count) {
+  int value = 0;
+  for (int i = 0; i < count; i++) {
+    int digit = buffer[offset + i] % 10; // 0x0A % 10 == 0, 0x01..0x09 % 10 == 1..9
+    value = (value * 10) + digit;
+  }
+  return value;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
 void utilMaintainTelnetServer() {
   // 1. Guard Gate: Only run if a new client is actively knocking on the network door
   if (!telnetServer.hasClient()) {
@@ -3317,15 +3625,25 @@ void toTelnetPrintStatus() {
   toTelnetClientSendLog("--- Partitions ---");
   for (int p = 1; p <= 8; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
-    const char* armState = "DISARMED";
+    char armState[24] = "DISARMED";
     if (part.isArmed) {
-      armState = part.isStayArmed ? "ARMED_STAY" : "ARMED_AWAY";
+      if (part.isStayArmed && part.activeStayProfile > 0) {
+        snprintf(armState, sizeof(armState), "ARMED_STAY (P%d)", part.activeStayProfile);
+      } else if (part.isStayArmed) {
+        snprintf(armState, sizeof(armState), "ARMED_STAY");
+      } else {
+        snprintf(armState, sizeof(armState), "ARMED_AWAY");
+      }
     }
-    snprintf(line, sizeof(line), "  P%d: %-10s | Alarm: %s",
+    snprintf(line, sizeof(line), "  P%d: %-15s | Alarm: %s",
              p, armState, part.isAlarming ? "ALARMING!" : "NORMAL");
     toTelnetClientSendLog(line);
   }
 }
+
+
+
+
 
 void toTelnetPrintSingleZone(int zoneNum) {
   const ZoneStatus& z = currentPanelStatus.zones[zoneNum];
@@ -3342,15 +3660,25 @@ void toTelnetPrintSingleZone(int zoneNum) {
   }
 
   char line[128];
-  snprintf(line, sizeof(line), "Z%02d [%-12s] (%-5s) | V:%-7s | T:%-3s | B:%-3s",
+  snprintf(line, sizeof(line), "Z%02d [%-12s] (%-5s) | V:%-7s | T:%-3s | B:%-3s | SB:%-3s",
            zoneNum,
            (z.zoneName[0] != '\0') ? z.zoneName : "<unprogrammed>",
            partList,
            z.isViolated ? "TRIPPED" : "SECURE",
            z.isTampered ? "YES" : "NO",
-           z.isBypassed ? "YES" : "NO");
+           z.isBypassed ? "YES" : "NO",
+           z.isStayBypassed ? "YES" : "NO");
   toTelnetClientSendLog(line);
 }
+
+
+
+
+
+
+
+
+
 
 void toTelnetPrintZones(const char* filterArg) {
   if (filterArg == NULL || filterArg[0] == '\0') {
@@ -3358,7 +3686,7 @@ void toTelnetPrintZones(const char* filterArg) {
     int shown = 0;
     for (int z = 1; z <= 64; z++) {
       const ZoneStatus& zone = currentPanelStatus.zones[z];
-      if (zone.zoneName[0] != '\0' || zone.isViolated || zone.isTampered || zone.isBypassed) {
+      if (zone.zoneName[0] != '\0' || zone.isViolated || zone.isTampered || zone.isBypassed || zone.isStayBypassed) {
         toTelnetPrintSingleZone(z);
         shown++;
       }
@@ -3378,11 +3706,11 @@ void toTelnetPrintZones(const char* filterArg) {
   }
 
   if (strcmp(filterArg, "active") == 0) {
-    toTelnetClientSendLog("=== ACTIVE ZONES (Violated / Tampered / Bypassed) ===");
+    toTelnetClientSendLog("=== ACTIVE ZONES (Violated / Tampered / Bypassed / Stay Bypassed) ===");
     int shown = 0;
     for (int z = 1; z <= 64; z++) {
       const ZoneStatus& zone = currentPanelStatus.zones[z];
-      if (zone.isViolated || zone.isTampered || zone.isBypassed) {
+      if (zone.isViolated || zone.isTampered || zone.isBypassed || zone.isStayBypassed) {
         toTelnetPrintSingleZone(z);
         shown++;
       }
@@ -3400,6 +3728,7 @@ void toTelnetPrintZones(const char* filterArg) {
     toTelnetClientSendLog("Error: Usage 'zones [all | active | <1..64>]'");
   }
 }
+
 
 void toTelnetPrintPartitions() {
   toTelnetClientSendLog("=== PARTITION ALLOCATIONS ===");
@@ -3529,6 +3858,14 @@ void fromTelnetProcessCommands() {
     toPanelSendTimeUpdate();
     return;
   }
+
+  if (strcmp(cmd, "resync") == 0) {
+    toTelnetClientSendLog("fromTELNET: Triggering full panel discovery resync...");
+    panelEngineDoFullResync();
+    return;
+  }
+
+
 
   if (strcmp(cmd, "auth") == 0) {
     toTelnetClientSendLog("fromTELNET: Queueing auth challenge...");
