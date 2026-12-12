@@ -1345,11 +1345,18 @@ void panelEngineWaitForAuth() {
 
 
 
-   case PANEL_RESP_STATUS_NORMAL:{
+    case PANEL_RESP_STATUS_NORMAL:{
       break;
-   }
+    }
 
-
+    case PANEL_RESP_ZONE_STATUS_RECEIVED: {
+      if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
+        break;
+      }
+      fromPanelParseZoneStatus(buffer, length);
+      waitingForPanelResponse = false;
+      break;
+    }
 
     case PANEL_RESP_STATUS_ALERT_EVENT: {
       if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
@@ -2108,6 +2115,15 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
                outReport.partitionNumber, outReport.userOrZoneNumber);
       break;
     }
+
+  
+    case 132: { // Interior Burglary Zone Alarm
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "P%d Interior Burglary %s on Zone %d",
+               outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
+      break;
+    }
+
 
     case 136: { // Outdoor / Perimeter Burglary Zone Alarm
       snprintf(outReport.summary, sizeof(outReport.summary),
