@@ -10,5 +10,7 @@
 
 constexpr char ssid[] = "<YOUR SSID HERE>";
 constexpr char password[] = "<YOUR WIFI PASSWORD HERE>";
+constexpr char armPin[] = "<YOUR PIN HERE>";
 
 #endif
+
