@@ -522,26 +522,7 @@ struct StayProfileZones {
 
 
 
-struct AlarmPanelStatus {
-  PanelDateTime panelClock;
-  byte initStatusByte;
-  char panelModelCode[PanelRxProtocol::DiscoverInitFrame::ProfileTextLen + 1];
-  bool hasAcTrouble;
-  bool hasSirenTrouble;
-  bool hasBatteryTrouble;
-  bool hasTamperTrouble;
-  ZoneStatus zones[65];               // 1-indexed: zones[1] corresponds to Zone 1 (index 0 unused)
-  PartitionStatus partitions[9];      // 1-indexed: partitions[1] corresponds to Partition 1 (index 0 unused)
-  StayProfileZones stayProfiles[5];   // 1-indexed: stayProfiles[1] corresponds to Stay Profile 1 (index 0 unused)
-};
 
-
-
-
-
-
-
-AlarmPanelStatus currentPanelStatus;
 
 
 
@@ -582,7 +563,20 @@ struct ParsedAlarmEvent {
 };
 
 
+struct AlarmPanelStatus {
+  PanelDateTime panelClock;
+  byte initStatusByte;
+  char panelModelCode[PanelRxProtocol::DiscoverInitFrame::ProfileTextLen + 1];
+  bool hasAcTrouble;
+  bool hasSirenTrouble;
+  bool hasBatteryTrouble;
+  bool hasTamperTrouble;
+  ZoneStatus zones[65];               // 1-indexed: zones[1] corresponds to Zone 1 (index 0 unused)
+  PartitionStatus partitions[9];      // 1-indexed: partitions[1] corresponds to Partition 1 (index 0 unused)
+  StayProfileZones stayProfiles[5];   // 1-indexed: stayProfiles[1] corresponds to Stay Profile 1 (index 0 unused)
+};
 
+AlarmPanelStatus currentPanelStatus;
 enum SystemState {
   STATE_BOOT_DISCOVERY,
   STATE_INITIAL_AUTH,
@@ -669,6 +663,7 @@ unsigned long lastFrameSentTime = 0;
 
 // Global system state tracking variable (starts instantly in Discovery mode)
 SystemState currentSystemState = STATE_BOOT_DISCOVERY;
+SystemState postAuthReturnState = STATE_RUNNING_HEARTBEAT;
 
 
 // Increase speed of inquiries during boot discovery (e.g., every 250ms)
@@ -683,8 +678,12 @@ bool zonePageSyncComplete  = false; // Explicitly tracks DZ zone text loop compl
 
 
 // Global timing anchor variable to keep track of when we last polled the panel clock
+
+constexpr unsigned long INITIAL_PANEL_CLOCK_CHECK_INTERVAL_MS   = 60000;
+constexpr unsigned long POST_PANEL_SYNC_CLOCK_CHECK_INTERVAL_MS = 10 * 60000;
+
 unsigned long lastPanelClockCheckTime = 0;
-unsigned long panelClockCheckIntervalMs = 60000;
+unsigned long panelClockCheckIntervalMs = INITIAL_PANEL_CLOCK_CHECK_INTERVAL_MS;
 
 
 
@@ -796,6 +795,10 @@ void panelEngineStateWatchdog(unsigned long now) {
   static SystemState previousState = STATE_RUNNING_HEARTBEAT;
   static unsigned long stateEnteredMs = 0;
 
+  if (currentSystemState == STATE_DEBUG_MODE){
+    return;
+  }
+
   if (currentSystemState != previousState) {
     previousState = currentSystemState;
     stateEnteredMs = now;
@@ -848,7 +851,11 @@ void panelEngineStateMachine(unsigned long now) {
 
     case STATE_RUNNING_HEARTBEAT:
       panelEngineHandleHeartbeat(now);
-      panelEngineManageTimeSync();
+      panelEngineManageTimeSync(now);
+      break;
+
+    case STATE_TIME_SYNC:
+      panelEngineManageTimeSync(now);
       break;
 
     case STATE_SESSION_TEARDOWN:
@@ -883,20 +890,10 @@ void panelEngineStateMachine(unsigned long now) {
 
 
 
-void panelEngineManageTimeSync() {
-  unsigned long now = millis();
+void panelEngineManageTimeSync(unsigned long now) {
 
   if (!localClockHasFirstSync) {
     return;
-  }
-
-
-  if (currentSystemState == STATE_TIME_SYNC) {
-
-    if (now - lastPanelClockCheckTime >= 30000 ) {
-    currentSystemState = STATE_RUNNING_HEARTBEAT;
-    return;
-    }
   }
 
   
@@ -1231,7 +1228,12 @@ void panelEngineWaitForAuth() {
       if (measuredDrift > MAX_CLOCK_DRIFT_SECONDS) {
         panelClockRequiresSync = true;
       }
+        else
+      {
+        panelClockCheckIntervalMs = POST_PANEL_SYNC_CLOCK_CHECK_INTERVAL_MS;
+      }
       currentSystemState = STATE_RUNNING_HEARTBEAT;
+      postAuthReturnState = currentSystemState;
       waitingForPanelResponse = false;
       break;
     }
@@ -1318,8 +1320,8 @@ void panelEngineWaitForAuth() {
       }
 
       if (currentSystemState == STATE_NEED_AUTH) {
-        toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to STATE_RUNNING_HEARTBEAT.");
-        currentSystemState = STATE_RUNNING_HEARTBEAT;
+        toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to previous state.");
+        currentSystemState = postAuthReturnState;
         waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
         break;
 
@@ -1509,116 +1511,6 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-/**
- * Processes incoming user strings received from the network terminal client.
- */
-void fromTelnetProcessCommands() {
-  // Guard Gate: Exit early if the network buffer holds no streaming character data
-  if (!telnetClient || !telnetClient.available()) {
-    return;
-  }
-
-  String terminalInput = telnetClient.readStringUntil('\n');
-  terminalInput.trim();
-
-  // Command routing gate array
-  if (terminalInput == "sync_time") {
-    toTelnetClientSendLog("fromTELNET: Received command 'sync_time'. Dispatching time sync frame.");
-    toPanelSendTimeUpdate();
-    return;
-  }
-  if (terminalInput == "send_auth") {
-    toTelnetClientSendLog("fromTELNET: Sending AUTH");
-    toPanelSendAuthChallenge();
-    return;
-  }
-
-  if (terminalInput == "debug_on") {
-    toTelnetClientSendLog("fromTELNET: Debugging Enabled.");
-    currentSystemState = STATE_DEBUG_MODE;
-    return;
-  }
-
-  if (terminalInput == "debug_off") {
-    toTelnetClientSendLog("fromTELNET: Debugging Disabled.");
-    currentSystemState = STATE_RUNNING_HEARTBEAT;
-    return;
-  }
-
-  if (terminalInput == "zone_state") {
-    toTelnetClientSendLog("fromTELNET: Sending ZONE STATUS");
-
-    for (int zoneNum = 1; zoneNum <= 64; zoneNum++) {
-
-      ZoneStatus* currentZone = &currentPanelStatus.zones[zoneNum];
-      String diagnosticMessage = "Zone " + String(zoneNum) + " N: \"" + String(currentZone->zoneName) + 
-                                 "\" | V: " + String(currentZone->isViolated ? "TRIPPED" : "SECURE") + 
-                                 " | B: " + String(currentZone->isBypassed ? "YES" : "NO");
-      toTelnetClientSendLog(diagnosticMessage);
-    }
-
-    return;
-  }
-
-
-  if (terminalInput.startsWith("send_frame ")) {
-    // Slice out everything following the "send_frame " command word string index
-    String hexPayload = terminalInput.substring(11);
-    toTelnetClientSendLog("fromTELNET: Forwarding raw payload to bus injection processor...");
-    toPanelSendRawFrame(hexPayload);
-    return;
-  }  
-
-
-  if (terminalInput == "bypass_1") {
-    // Slice out everything following the "send_frame " command word string index
-    String hexPayload = terminalInput.substring(12);
-    toTelnetClientSendLog("Bypassing 1");
-    toPanelSendBypassCommand(1, true, armPin);
-    return;
-  }
-
-  if (terminalInput == "arm_1") {
-    // Slice out everything following the "send_frame " command word string index
-    String hexPayload = terminalInput.substring(12);
-    toTelnetClientSendLog("Arming");
-     toPanelSendArmCommand(1, true, true, 1, armPin);
-   
-
-    return;
-  }  
-
-  if (terminalInput == "disarm_1") {
-    // Slice out everything following the "send_frame " command word string index
-    String hexPayload = terminalInput.substring(12);
-    toTelnetClientSendLog("Disarming");
-     toPanelSendArmCommand(1, false, false, 1, armPin);
-    return;
-  }  
-
-}
-
-
-
-
-
-
 void toPanelSendDeviceInquiry() {
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
 
@@ -1664,6 +1556,8 @@ void toPanelSendDiscoverReports() {
 
 
 void toPanelSendDiscoverPanelStatus() {
+  toPanelQueueAuthChallenge();
+  
   byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
@@ -1678,6 +1572,8 @@ void toPanelSendDiscoverPanelStatus() {
 
 
 void toPanelSendDiscoverZoneStatus() {
+  toPanelQueueAuthChallenge();
+
   byte txBuffer[PANEL_TX_BUFFER_SIZE];
   
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
@@ -1698,6 +1594,9 @@ void toPanelSendDiscoverZoneStatus() {
 void toPanelQueueAuthChallenge() {
   toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to STATE_NEED_AUTH.");
 
+  if (currentSystemState != STATE_NEED_AUTH) {
+    postAuthReturnState = currentSystemState;
+  }
   panelEngineWaitForResponse();
   currentSystemState = STATE_NEED_AUTH;
   toPanelSendAuthChallenge();
@@ -1817,7 +1716,7 @@ void toPanelSendDateSyncQuery() {
 
 void toPanelSendTimeUpdate() {
   toPanelQueueAuthChallenge();
-  panelClockCheckIntervalMs = 5*60000;
+  panelClockCheckIntervalMs = POST_PANEL_SYNC_CLOCK_CHECK_INTERVAL_MS;
   byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
   time_t nowSeconds;
   time(&nowSeconds);
@@ -2065,36 +1964,6 @@ void utilScramblePin(byte* targetBuffer, int startOffset, const char* rawPin) {
   targetBuffer[startOffset + 4] = paddedPin[3]; // Output 4 <- Input 3
   targetBuffer[startOffset + 5] = paddedPin[0]; // Output 5 <- Input 0
 }
-
-
-
-
-
-
-
-
-
-void toTelnetClientSendLog(const String& coreMessage) {
-  if (!telnetClient || !telnetClient.connected()) {
-    return;
-  }
-
-  // Print a tight log row using fast native appends (No heavy double \r\n padding)
-  telnetClient.println(coreMessage);
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -2737,6 +2606,62 @@ void utilGenerateChecksumSRDd(byte* frame) {
 }
 
 
+
+
+
+void utilGenerateChecksumSRDt(byte* frame) {
+  if (frame == NULL) return;
+
+  int seq = frame[PanelTxProtocol::Common::SequenceNumberOffset];
+
+  int frameSize = utilCalculateFrameSize(frame);
+  int eofIndex = frameSize - 1;
+  int chkIndex = frameSize - 2;
+  int valIndex = frameSize - 3;
+
+  // --- Calculate 'val' ---
+  int totalSum = 0;
+  for (int i = 0; i < valIndex; i++) {
+    totalSum += frame[i];
+  }
+
+  int rawVal = totalSum - 0x53;
+
+  while (rawVal > 0xFF) {
+    rawVal = (rawVal & 0xFF) + (rawVal >> 8);
+  }
+  while (rawVal < 0) {
+    rawVal += 255;
+  }
+  byte val = (byte)rawVal;
+
+  // --- Calculate 'chk' ---
+  const int CHK_CONST = 0x9E;
+  const int SEQ_WEIGHT = 4;
+
+  int rawChecksum = (seq * SEQ_WEIGHT) + CHK_CONST;
+
+  while (rawChecksum > 0xFF) {
+    rawChecksum = (rawChecksum & 0xFF) + (rawChecksum >> 8);
+  }
+  byte chk = (byte)rawChecksum;
+
+  frame[valIndex] = val;
+  frame[chkIndex] = chk;
+  frame[eofIndex] = PanelTxProtocol::Common::EOFMarker;
+}
+
+
+
+
+
+
+
+
+
+
+
+
 void utilGenerateChecksumSRSN(byte* frame) {
   if (frame == NULL) return;
 
@@ -3002,14 +2927,24 @@ void utilFinaliseFrame(byte* frame) {
     return;
   }
 
-  // Match 'R' + 'D' + 'd' -> Time Sync Request
-  if (msgType == PanelTxProtocol::DiscoverTimeFrame::MsgType &&
-      commandType == PanelTxProtocol::DiscoverTimeFrame::CommandType &&
-      commandCode == PanelTxProtocol::DiscoverTimeFrame::CommandCode) {
+  // Match 'R' + 'D' + 'd' -> Date Request
+  if (msgType == PanelTxProtocol::DiscoverDateFrame::MsgType &&
+      commandType == PanelTxProtocol::DiscoverDateFrame::CommandType &&
+      commandCode == PanelTxProtocol::DiscoverDateFrame::CommandCode) {
     
     utilGenerateChecksumSRDd(frame);
     return;
   }
+
+  // Match 'R' + 'D' + 't' -> Time Request
+  if (msgType == PanelTxProtocol::DiscoverTimeFrame::MsgType &&
+      commandType == PanelTxProtocol::DiscoverTimeFrame::CommandType &&
+      commandCode == PanelTxProtocol::DiscoverTimeFrame::CommandCode) {
+    
+    utilGenerateChecksumSRDt(frame);
+    return;
+  }
+
 
   // Match 'C' + 'A' + 'S' -> Security Authentication Challenge
   if (msgType == PanelTxProtocol::AuthChallengeFrame::MsgType &&
@@ -3283,3 +3218,445 @@ void utilLogCurrentSystemTime() {
 }
 
 
+
+
+
+
+
+
+
+
+
+// telnet debug stuff
+
+
+void utilCliFormatEspTime(char* outBuf, size_t bufSize) {
+  time_t now = time(nullptr);
+  if (now < 100000) {
+    snprintf(outBuf, bufSize, "UNSYNCED (NTP pending)");
+    return;
+  }
+  struct tm* t = localtime(&now);
+  snprintf(outBuf, bufSize, "%04d-%02d-%02d %02d:%02d:%02d",
+           t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
+           t->tm_hour, t->tm_min, t->tm_sec);
+}
+
+void utilCliFormatPanelTime(char* outBuf, size_t bufSize) {
+  const PanelDateTime& clk = currentPanelStatus.panelClock;
+  char datePart[16];
+  char timePart[16];
+
+  if (clk.isDateValid) {
+    snprintf(datePart, sizeof(datePart), "20%02u-%02u-%02u", clk.year, clk.month, clk.day);
+  } else {
+    snprintf(datePart, sizeof(datePart), "INVALID-DATE");
+  }
+
+  if (clk.isTimeValid) {
+    snprintf(timePart, sizeof(timePart), "%02u:%02u:%02u", clk.hour, clk.minute, clk.second);
+  } else {
+    snprintf(timePart, sizeof(timePart), "INVALID-TIME");
+  }
+
+  snprintf(outBuf, bufSize, "%s %s", datePart, timePart);
+}
+
+
+void toTelnetPrintHelp() {
+  toTelnetClientSendLog("=== HYYP Local Controller CLI ===");
+  toTelnetClientSendLog("  help                             - Show this command reference");
+  toTelnetClientSendLog("  status                           - Overview: clocks, troubles, partitions");
+  toTelnetClientSendLog("  time                             - Compare ESP clock vs Panel clock");
+  toTelnetClientSendLog("  zones [all | active | <1..64>]   - Show zone states (default: configured)");
+  toTelnetClientSendLog("  partitions                       - Show partition states & zone maps");
+  toTelnetClientSendLog("  profiles                         - Show stay profile bypass zone maps");
+  toTelnetClientSendLog("  arm <1..8> [pin]                 - Away arm partition");
+  toTelnetClientSendLog("  stay <1..8> [profile 1..4] [pin] - Stay arm partition (default profile 1)");
+  toTelnetClientSendLog("  disarm <1..8> [pin]              - Disarm partition");
+  toTelnetClientSendLog("  bypass <1..64> [pin]             - Bypass zone");
+  toTelnetClientSendLog("  unbypass <1..64> [pin]           - Unbypass zone");
+  toTelnetClientSendLog("  poll <panel | zones | all>       - Request live SN / SU status frames");
+  toTelnetClientSendLog("  synctime                         - Push ESP time to panel");
+  toTelnetClientSendLog("  auth                             - Send auth challenge");
+  toTelnetClientSendLog("  debug <on | off>                 - Toggle STATE_DEBUG_MODE");
+  toTelnetClientSendLog("  raw <hex bytes...>               - Inject raw hex frame");
+}
+
+void toTelnetPrintTime() {
+  char espTimeStr[32];
+  char panelTimeStr[36];
+  utilCliFormatEspTime(espTimeStr, sizeof(espTimeStr));
+  utilCliFormatPanelTime(panelTimeStr, sizeof(panelTimeStr));
+
+  char line[96];
+  snprintf(line, sizeof(line), "ESP Clock   : %s", espTimeStr);
+  toTelnetClientSendLog(line);
+  snprintf(line, sizeof(line), "Panel Clock : %s", panelTimeStr);
+  toTelnetClientSendLog(line);
+}
+
+void toTelnetPrintStatus() {
+  char line[128];
+  toTelnetClientSendLog("=== PANEL STATUS OVERVIEW ===");
+
+  snprintf(line, sizeof(line), "State   : %s | Model: %s",
+           (currentSystemState == STATE_DEBUG_MODE) ? "DEBUG_MODE" : "RUNNING_HEARTBEAT",
+           (currentPanelStatus.panelModelCode[0] != '\0') ? currentPanelStatus.panelModelCode : "UNKNOWN");
+  toTelnetClientSendLog(line);
+
+  toTelnetPrintTime();
+
+  snprintf(line, sizeof(line), "Troubles: AC=%s | BAT=%s | SIREN=%s | TAMPER=%s",
+           currentPanelStatus.hasAcTrouble      ? "FAIL" : "OK",
+           currentPanelStatus.hasBatteryTrouble ? "FAIL" : "OK",
+           currentPanelStatus.hasSirenTrouble   ? "FAIL" : "OK",
+           currentPanelStatus.hasTamperTrouble  ? "ACTIVE" : "OK");
+  toTelnetClientSendLog(line);
+
+  toTelnetClientSendLog("--- Partitions ---");
+  for (int p = 1; p <= 8; p++) {
+    const PartitionStatus& part = currentPanelStatus.partitions[p];
+    const char* armState = "DISARMED";
+    if (part.isArmed) {
+      armState = part.isStayArmed ? "ARMED_STAY" : "ARMED_AWAY";
+    }
+    snprintf(line, sizeof(line), "  P%d: %-10s | Alarm: %s",
+             p, armState, part.isAlarming ? "ALARMING!" : "NORMAL");
+    toTelnetClientSendLog(line);
+  }
+}
+
+void toTelnetPrintSingleZone(int zoneNum) {
+  const ZoneStatus& z = currentPanelStatus.zones[zoneNum];
+
+  char partList[24] = "";
+  int pos = 0;
+  for (int p = 1; p <= 8; p++) {
+    if (currentPanelStatus.partitions[p].allocatedZones[zoneNum]) {
+      pos += snprintf(partList + pos, sizeof(partList) - pos, "%sP%d", (pos > 0) ? "," : "", p);
+    }
+  }
+  if (pos == 0) {
+    snprintf(partList, sizeof(partList), "-");
+  }
+
+  char line[128];
+  snprintf(line, sizeof(line), "Z%02d [%-12s] (%-5s) | V:%-7s | T:%-3s | B:%-3s",
+           zoneNum,
+           (z.zoneName[0] != '\0') ? z.zoneName : "<unprogrammed>",
+           partList,
+           z.isViolated ? "TRIPPED" : "SECURE",
+           z.isTampered ? "YES" : "NO",
+           z.isBypassed ? "YES" : "NO");
+  toTelnetClientSendLog(line);
+}
+
+void toTelnetPrintZones(const char* filterArg) {
+  if (filterArg == NULL || filterArg[0] == '\0') {
+    toTelnetClientSendLog("=== CONFIGURED ZONES ===");
+    int shown = 0;
+    for (int z = 1; z <= 64; z++) {
+      const ZoneStatus& zone = currentPanelStatus.zones[z];
+      if (zone.zoneName[0] != '\0' || zone.isViolated || zone.isTampered || zone.isBypassed) {
+        toTelnetPrintSingleZone(z);
+        shown++;
+      }
+    }
+    if (shown == 0) {
+      toTelnetClientSendLog("No configured or active zones found (try 'zones all').");
+    }
+    return;
+  }
+
+  if (strcmp(filterArg, "all") == 0) {
+    toTelnetClientSendLog("=== ALL ZONES (1..64) ===");
+    for (int z = 1; z <= 64; z++) {
+      toTelnetPrintSingleZone(z);
+    }
+    return;
+  }
+
+  if (strcmp(filterArg, "active") == 0) {
+    toTelnetClientSendLog("=== ACTIVE ZONES (Violated / Tampered / Bypassed) ===");
+    int shown = 0;
+    for (int z = 1; z <= 64; z++) {
+      const ZoneStatus& zone = currentPanelStatus.zones[z];
+      if (zone.isViolated || zone.isTampered || zone.isBypassed) {
+        toTelnetPrintSingleZone(z);
+        shown++;
+      }
+    }
+    if (shown == 0) {
+      toTelnetClientSendLog("All zones secure, untampered, and unbypassed.");
+    }
+    return;
+  }
+
+  int targetZone = atoi(filterArg);
+  if (targetZone >= 1 && targetZone <= 64) {
+    toTelnetPrintSingleZone(targetZone);
+  } else {
+    toTelnetClientSendLog("Error: Usage 'zones [all | active | <1..64>]'");
+  }
+}
+
+void toTelnetPrintPartitions() {
+  toTelnetClientSendLog("=== PARTITION ALLOCATIONS ===");
+  char line[160];
+  for (int p = 1; p <= 8; p++) {
+    const PartitionStatus& part = currentPanelStatus.partitions[p];
+    char zonesStr[110] = "";
+    int pos = 0;
+    for (int z = 1; z <= 64; z++) {
+      if (part.allocatedZones[z] && pos < (int)sizeof(zonesStr) - 6) {
+        pos += snprintf(zonesStr + pos, sizeof(zonesStr) - pos, "%s%d", (pos > 0) ? "," : "", z);
+      }
+    }
+    snprintf(line, sizeof(line), "P%d | Armed:%s Stay:%s Alarm:%s | Zones: %s",
+             p,
+             part.isArmed ? "Y" : "N",
+             part.isStayArmed ? "Y" : "N",
+             part.isAlarming ? "Y" : "N",
+             (pos > 0) ? zonesStr : "none");
+    toTelnetClientSendLog(line);
+  }
+}
+
+void toTelnetPrintProfiles() {
+  toTelnetClientSendLog("=== STAY PROFILES (BYPASS MASKS) ===");
+  char line[160];
+  for (int prof = 1; prof <= 4; prof++) {
+    const StayProfileZones& sp = currentPanelStatus.stayProfiles[prof];
+    char zonesStr[120] = "";
+    int pos = 0;
+    for (int z = 1; z <= 64; z++) {
+      if (sp.bypassedZones[z] && pos < (int)sizeof(zonesStr) - 6) {
+        pos += snprintf(zonesStr + pos, sizeof(zonesStr) - pos, "%s%d", (pos > 0) ? "," : "", z);
+      }
+    }
+    snprintf(line, sizeof(line), "Stay Profile %d | Bypasses Zones: %s",
+             prof, (pos > 0) ? zonesStr : "none");
+    toTelnetClientSendLog(line);
+  }
+}
+
+
+
+void toTelnetClientSendLog(const String& coreMessage) {
+  if (!telnetClient || !telnetClient.connected()) {
+    return;
+  }
+
+  // Print a tight log row using fast native appends (No heavy double \r\n padding)
+  telnetClient.println(coreMessage);
+}
+
+
+
+
+void fromTelnetProcessCommands() {
+  if (!telnetClient || !telnetClient.available()) {
+    return;
+  }
+
+  char rawLine[160];
+  size_t bytesRead = telnetClient.readBytesUntil('\n', rawLine, sizeof(rawLine) - 1);
+  rawLine[bytesRead] = '\0';
+
+  while (bytesRead > 0 && (rawLine[bytesRead - 1] == '\r' || rawLine[bytesRead - 1] == '\n' || rawLine[bytesRead - 1] == ' ')) {
+    rawLine[--bytesRead] = '\0';
+  }
+  if (bytesRead == 0) {
+    return;
+  }
+
+  if (strncmp(rawLine, "raw ", 4) == 0) {
+    const char* hexPayload = rawLine + 4;
+    while (*hexPayload == ' ') hexPayload++;
+    if (*hexPayload == '\0') {
+      toTelnetClientSendLog("Error: Usage 'raw <hex bytes...>'");
+      return;
+    }
+    toTelnetClientSendLog("fromTELNET: Queueing raw frame...");
+    toPanelSendRawFrame(String(hexPayload));
+    return;
+  }
+
+  char* argv[5] = { NULL, NULL, NULL, NULL, NULL };
+  int argc = 0;
+  char* token = strtok(rawLine, " \t");
+  while (token != NULL && argc < 5) {
+    argv[argc++] = token;
+    token = strtok(NULL, " \t");
+  }
+
+  const char* cmd = argv[0];
+  char logBuf[96];
+
+  if (strcmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
+    toTelnetPrintHelp();
+    return;
+  }
+
+  if (strcmp(cmd, "status") == 0) {
+    toTelnetPrintStatus();
+    return;
+  }
+
+  if (strcmp(cmd, "time") == 0) {
+    toTelnetPrintTime();
+    return;
+  }
+
+  if (strcmp(cmd, "zones") == 0) {
+    toTelnetPrintZones(argc > 1 ? argv[1] : NULL);
+    return;
+  }
+
+  if (strcmp(cmd, "partitions") == 0) {
+    toTelnetPrintPartitions();
+    return;
+  }
+
+  if (strcmp(cmd, "profiles") == 0) {
+    toTelnetPrintProfiles();
+    return;
+  }
+
+  if (strcmp(cmd, "synctime") == 0) {
+    toTelnetClientSendLog("fromTELNET: Queueing time sync frame (WDT)...");
+    toPanelSendTimeUpdate();
+    return;
+  }
+
+  if (strcmp(cmd, "auth") == 0) {
+    toTelnetClientSendLog("fromTELNET: Queueing auth challenge...");
+    toPanelSendAuthChallenge();
+    return;
+  }
+
+  if (strcmp(cmd, "debug") == 0) {
+    if (argc < 2) {
+      toTelnetClientSendLog("Error: Usage 'debug <on | off>'");
+      return;
+    }
+    if (strcmp(argv[1], "on") == 0) {
+      currentSystemState = STATE_DEBUG_MODE;
+      toTelnetClientSendLog("fromTELNET: Debugging Enabled (STATE_DEBUG_MODE).");
+    } else if (strcmp(argv[1], "off") == 0) {
+      currentSystemState = STATE_RUNNING_HEARTBEAT;
+      toTelnetClientSendLog("fromTELNET: Debugging Disabled (STATE_RUNNING_HEARTBEAT).");
+    } else {
+      toTelnetClientSendLog("Error: Usage 'debug <on | off>'");
+    }
+    return;
+  }
+
+  if (strcmp(cmd, "poll") == 0) {
+    if (argc < 2) {
+      toTelnetClientSendLog("Error: Usage 'poll <panel | zones | all>'");
+      return;
+    }
+    if (strcmp(argv[1], "panel") == 0) {
+      toTelnetClientSendLog("fromTELNET: Polling Panel Status (SN)...");
+      toPanelSendDiscoverPanelStatus();
+    } else if (strcmp(argv[1], "zones") == 0) {
+      toTelnetClientSendLog("fromTELNET: Polling Zone Status (SU)...");
+      toPanelSendDiscoverZoneStatus();
+    } else if (strcmp(argv[1], "all") == 0) {
+      toTelnetClientSendLog("fromTELNET: Polling Panel Status (SN) + Zone Status (SU)...");
+      toPanelSendDiscoverPanelStatus();
+      toPanelSendDiscoverZoneStatus();
+    } else {
+      toTelnetClientSendLog("Error: Usage 'poll <panel | zones | all>'");
+    }
+    return;
+  }
+
+  if (strcmp(cmd, "arm") == 0) {
+    if (argc < 2) {
+      toTelnetClientSendLog("Error: Usage 'arm <partition 1..8> [pin]'");
+      return;
+    }
+    int partNum = atoi(argv[1]);
+    if (partNum < 1 || partNum > 8) {
+      toTelnetClientSendLog("Error: Partition must be 1..8");
+      return;
+    }
+    const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
+    snprintf(logBuf, sizeof(logBuf), "fromTELNET: Queueing AWAY ARM for Partition %d...", partNum);
+    toTelnetClientSendLog(logBuf);
+    toPanelSendArmCommand(partNum, true, false, 1, pinToUse);
+    return;
+  }
+
+  if (strcmp(cmd, "stay") == 0) {
+    if (argc < 2) {
+      toTelnetClientSendLog("Error: Usage 'stay <partition 1..8> [profile 1..4] [pin]'");
+      return;
+    }
+    int partNum = atoi(argv[1]);
+    if (partNum < 1 || partNum > 8) {
+      toTelnetClientSendLog("Error: Partition must be 1..8");
+      return;
+    }
+    int profileNum = 1;
+    const char* pinToUse = armPin;
+
+    if (argc >= 3) {
+      int parsedProf = atoi(argv[2]);
+      if (parsedProf >= 1 && parsedProf <= 4 && strlen(argv[2]) == 1) {
+        profileNum = parsedProf;
+        if (argc >= 4) pinToUse = argv[3];
+      } else {
+        pinToUse = argv[2];
+      }
+    }
+
+    snprintf(logBuf, sizeof(logBuf), "fromTELNET: Queueing STAY ARM (Profile %d) for Partition %d...", profileNum, partNum);
+    toTelnetClientSendLog(logBuf);
+    toPanelSendArmCommand(partNum, true, true, profileNum, pinToUse);
+    return;
+  }
+
+  if (strcmp(cmd, "disarm") == 0) {
+    if (argc < 2) {
+      toTelnetClientSendLog("Error: Usage 'disarm <partition 1..8> [pin]'");
+      return;
+    }
+    int partNum = atoi(argv[1]);
+    if (partNum < 1 || partNum > 8) {
+      toTelnetClientSendLog("Error: Partition must be 1..8");
+      return;
+    }
+    const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
+    snprintf(logBuf, sizeof(logBuf), "fromTELNET: Queueing DISARM for Partition %d...", partNum);
+    toTelnetClientSendLog(logBuf);
+    toPanelSendArmCommand(partNum, false, false, 1, pinToUse);
+    return;
+  }
+
+  if (strcmp(cmd, "bypass") == 0 || strcmp(cmd, "unbypass") == 0) {
+    bool setBypass = (strcmp(cmd, "bypass") == 0);
+    if (argc < 2) {
+      snprintf(logBuf, sizeof(logBuf), "Error: Usage '%s <zone 1..64> [pin]'", cmd);
+      toTelnetClientSendLog(logBuf);
+      return;
+    }
+    int zoneNum = atoi(argv[1]);
+    if (zoneNum < 1 || zoneNum > 64) {
+      toTelnetClientSendLog("Error: Zone must be 1..64");
+      return;
+    }
+    const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
+    snprintf(logBuf, sizeof(logBuf), "fromTELNET: Queueing %s for Zone %d...",
+             setBypass ? "BYPASS" : "UNBYPASS", zoneNum);
+    toTelnetClientSendLog(logBuf);
+    toPanelSendBypassCommand(zoneNum, setBypass, pinToUse);
+    return;
+  }
+
+  snprintf(logBuf, sizeof(logBuf), "Unknown command '%s'. Type 'help' for commands.", cmd);
+  toTelnetClientSendLog(logBuf);
+}
