@@ -64,9 +64,9 @@ namespace PanelRxProtocol { //From panel
     constexpr int MsgTypeOffset           = 1;    // Frame identifier position ('R', 'W', etc.)
     constexpr int SequenceNumberOffset    = 2;    // Rolling nonce tracking token position
     constexpr int PayloadLengthOffset     = 3;    // Internal data stream block size indicator
-    constexpr int CommandTypeOffset     = 4;    // Primary category marker ('D', 'A', etc.)
+    constexpr int CommandTypeOffset       = 4;    // Primary category marker ('D', 'A', etc.)
     constexpr int CommandCodeOffset       = 5;    // Specific action sub-token marker ('i', 'd', etc.)
-    constexpr int PayloadDataStartOffset = 6;
+    constexpr int PayloadDataStartOffset  = 6;
     constexpr int HeaderOverhead          = 7;    // SOF + Type + SEQ + LEN + VAL + CHK + EOF
   }
   
@@ -106,13 +106,13 @@ namespace PanelRxProtocol { //From panel
 
 
   namespace DiscoverZonesFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Response)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x5A; // 'Z'
+    constexpr byte MsgType        = 0x52; // 'R' (Read Response)
+    constexpr byte CommandType    = 0x44; // 'D'
+    constexpr byte CommandCode    = 0x5A; // 'Z'
     constexpr int ZoneIndexOffset = 6;    // Index where the Zone ID byte lives
     constexpr int NameTextOffset  = 7;    // Index where the ASCII text row begins
     constexpr int NameTextLen     = 12;   // Fixed length of the text string slot
-    constexpr int MaxFrameSize   = 22;   // Rigid 22-byte wire size limit
+    constexpr int MaxFrameSize    = 22;   // Rigid 22-byte wire size limit
   }
 
   namespace DiscoverLogFrame {
@@ -135,7 +135,7 @@ namespace PanelRxProtocol { //From panel
   }
  
   namespace DiscoverReportsNoneFrame {
-    constexpr byte MsgType       = 0x48; // 'H' (Handshake Status)
+    constexpr byte MsgType        = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType   = 0x4E; // 'N' (Device Ready Category)
     constexpr byte CommandCode   = 0x05; // Ready confirmation parameter bit
     constexpr int MaxFrameSize   = 9;    // S + H + SEQ + LEN + N + 05 + VAL + CHK + 'd'
@@ -153,7 +153,7 @@ namespace PanelRxProtocol { //From panel
     constexpr int  AccountLen         = 4;
     constexpr int  MessageTypeOffset  = 10;   // 2 digits: Bytes 10..11 (01 08 -> "18" Contact ID)
     constexpr int  MessageTypeLen     = 2;
-    constexpr int  EventStateOffset = 12; // 1 digit: Byte 12 (01 = Event/Opening, 03 = Restore/Closing)
+    constexpr int  EventStateOffset   = 12; // 1 digit: Byte 12 (01 = Event/Opening, 03 = Restore/Closing)
     constexpr int  EventCodeOffset    = 13;   // 3 digits: Bytes 13..15 (e.g. 04 04 01 -> 441 Stay Arm/Disarm)
     constexpr int  EventCodeLen       = 3;
     constexpr int  PartitionOffset    = 16;   // 2 digits: Bytes 16..17 (e.g. 0A 01 -> Partition 01)
@@ -167,10 +167,10 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType       = 0x52; // 'R' (Read Response)
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x64; // 'd'
-    constexpr int YearOffset       = 6;
-    constexpr int MonthOffset      = 7;
-    constexpr int DayOffset        = 8;
-    constexpr int MaxFrameSize     = 12;
+    constexpr int YearOffset     = 6;
+    constexpr int MonthOffset    = 7;
+    constexpr int DayOffset      = 8;
+    constexpr int MaxFrameSize   = 12;
   }
 
   namespace DiscoverTimeFrame {
@@ -189,17 +189,16 @@ namespace PanelRxProtocol { //From panel
     constexpr byte CommandCode         = 0x4E; // 'N'
     constexpr int ArmedStatusOffset    = 6;    // Bytes 6..9: 4-bit nibble per partition (P1..P8)
     constexpr int AlertStatusOffset    = 10;   // Bytes 10..13: 4-bit nibble per partition (P1..P8)
-    // NOTE: Byte 14 (Data[8]) is currently unknown / always 0x00 in captures
+    // Byte 14 (Data[8]) is currently unknown / always 0x00 in captures
     constexpr int SystemTroubleOffset  = 15;   // Byte 15 (Data[9]): Additive system trouble bitmask
     constexpr byte AcTroubleMask       = 0x01; // Bit 0 (0x01): 1 = AC Power Fail, 0 = OK
     constexpr byte SirenTroubleMask    = 0x08; // Bit 3 (0x08): 1 = Siren Trouble, 0 = OK
     constexpr byte BatteryTroubleMask  = 0x10; // Bit 4 (0x10): 1 = Battery Trouble, 0 = OK
     constexpr int SystemTrouble2Offset = 16;   // Byte 16 (Data[10]): Secondary system trouble bitmask
     constexpr byte TamperTroubleMask   = 0x80; // Bit 7 (0x80): 1 = Tamper Trouble on panel, 0 = OK
-    // NOTE: Remaining bits in Byte 15 (0x02, 0x04, 0x20, 0x40, 0x80), Byte 16 (0x01..0x40), and Bytes 17..18 (Data[11..12]) are unknown / 0x00
+    // Remaining bits in Byte 15 (0x02, 0x04, 0x20, 0x40, 0x80), Byte 16 (0x01..0x40), and Bytes 17..18 (Data[11..12]) are unknown / 0x00
     constexpr int ByteBlockLen         = 4;    // 4 bytes x 2 nibbles = 8 partitions
     constexpr int MaxFrameSize         = 22;   // S + R + SEQ + LEN(0x0F) + S + N + 13 data bytes + VAL + CHK + 'd'
-
     // Armed Nibble States
     constexpr byte StateDisarmed       = 0x00;
     constexpr byte StateArmedAway      = 0x01;
@@ -224,12 +223,11 @@ namespace PanelRxProtocol { //From panel
   }
 
   namespace HandshakeStatusFrame {
-    constexpr byte MsgType                 = 0x48; // 'H' (Handshake Status)
-    constexpr byte CommandType             = 0x41; // 'A' (Acknowledgment Category)
-    constexpr byte CommandCodeAuthSuccess  = 0x01; // Security token accepted pass
+    constexpr byte MsgType                  = 0x48; // 'H' (Handshake Status)
+    constexpr byte CommandType              = 0x41; // 'A' (Acknowledgment Category)
+    constexpr byte CommandCodeAuthSuccess   = 0x01; // Security token accepted pass
     constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success
-    
-    constexpr int MaxFrameSize             = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
+    constexpr int MaxFrameSize              = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
   }
 }
 
@@ -261,10 +259,10 @@ namespace PanelTxProtocol {
 
 
   namespace DiscoverPartitionsFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x70; // 'p'
-    constexpr byte PayloadLength = 0x03; // 2 token bytes + 1 page index byte = 3 payload bytes
+    constexpr byte MsgType        = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType    = 0x44; // 'D'
+    constexpr byte CommandCode    = 0x70; // 'p'
+    constexpr byte PayloadLength  = 0x03; // 2 token bytes + 1 page index byte = 3 payload bytes
     constexpr byte PartitionCount = 8;
     constexpr int PageIndexOffset = 6;   // Index where the target block page byte is injected
     constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + p + Index + VAL + CHK + 'd'
@@ -272,21 +270,21 @@ namespace PanelTxProtocol {
 
 
   namespace DiscoverStayProfilesFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x73; // 's'
-    constexpr byte PayloadLength = 0x03; // 2 token bytes + 1 settings index byte = 3 payload bytes
+    constexpr byte MsgType          = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType      = 0x44; // 'D'
+    constexpr byte CommandCode      = 0x73; // 's'
+    constexpr byte PayloadLength    = 0x03; // 2 token bytes + 1 settings index byte = 3 payload bytes
     constexpr byte StayProfileCount = 4;  
-    constexpr int PageIndexOffset = 6;   // Index where the target settings page byte is injected
-    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + s + Index + VAL + CHK + 'd'
+    constexpr int PageIndexOffset   = 6;   // Index where the target settings page byte is injected
+    constexpr int TotalFrameSize    = 10;  // S + R + SEQ + LEN + D + s + Index + VAL + CHK + 'd'
   }
 
   namespace DiscoverZonesFrame {
-    constexpr byte MsgType       = 0x52; // 'R' (Read Request)
-    constexpr byte CommandType   = 0x44; // 'D'
-    constexpr byte CommandCode   = 0x5A; // 'Z'
-    constexpr byte PayloadLength = 0x03;
-    constexpr byte ZoneCount     = 64;
+    constexpr byte MsgType        = 0x52; // 'R' (Read Request)
+    constexpr byte CommandType    = 0x44; // 'D'
+    constexpr byte CommandCode    = 0x5A; // 'Z'
+    constexpr byte PayloadLength  = 0x03;
+    constexpr byte ZoneCount      = 64;
     constexpr int PageIndexOffset = 6;   
     constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + Z + Index + VAL + CHK + 'd'
   }
@@ -370,8 +368,8 @@ namespace PanelTxProtocol {
   }
 
   namespace ArmCommandFrame {
-    constexpr byte MsgType        = 0x57; // 'W' (Write Request)
-    constexpr byte CommandType    = 0x41; // 'A'
+    constexpr byte MsgType          = 0x57; // 'W' (Write Request)
+    constexpr byte CommandType      = 0x41; // 'A'
     constexpr byte CommandCode      = 0x41; // 'A'
     constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
@@ -391,10 +389,10 @@ namespace PanelTxProtocol {
   }
 
   namespace ReportAckFrame {
-    constexpr byte MsgType       = 0x48; // 'H'
-    constexpr byte CommandType   = 0x41; // 'A'
-    constexpr byte CommandCode   = 0x02; // Clear/Acknowledge event parameter
-    constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
+    constexpr byte MsgType        = 0x48; // 'H'
+    constexpr byte CommandType    = 0x41; // 'A'
+    constexpr byte CommandCode    = 0x02; // Clear/Acknowledge event parameter
+    constexpr byte PayloadLength  = 0x02; // Exactly 2 payload data bytes follow
     constexpr int TotalFrameSize  = 9;    // S + H + SEQ + LEN + A + 02 + VAL + CHK + 'd'
   }
 
@@ -410,8 +408,8 @@ namespace PanelTxProtocol {
 
 
   namespace BypassCommandFrame {
-    constexpr byte MsgType        = 0x57; // 'W' (Write Request)
-    constexpr byte CommandType    = 0x41; // 'A'
+    constexpr byte MsgType          = 0x57; // 'W' (Write Request)
+    constexpr byte CommandType      = 0x41; // 'A'
     constexpr byte CommandCode      = 0x42; // 'B' (Bypass Allocation)
     constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
     
@@ -500,7 +498,7 @@ struct PanelLogEvent {
 struct PanelContactIdReport {
   char account[5];        // 4-digit account string + null terminator (e.g. "0001")
   int  messageType;       // 2-digit identifier (e.g. 18 = Ademco Contact ID)
-  int  eventState; // 1 = Event / Opening (Disarm/Alarm), 3 = Restore / Closing (Arm/Restore)
+  int  eventState;        // 1 = Event / Opening (Disarm/Alarm), 3 = Restore / Closing (Arm/Restore)
   int  eventCode;         // 3-digit Contact ID event code (e.g. 441 = Stay Arm/Disarm, 401 = Away, 130 = Burglary)
   int  partitionNumber;   // 2-digit partition number (e.g. 1..8)
   int  userOrZoneNumber;  // 3-digit user, zone, or stay-profile code (e.g. 2 = User 2, 132 = Stay Profile 2)
@@ -527,20 +525,20 @@ enum class SystemState {
 
 enum class PanelResponseType {
 
-  DiscoverInit,          // 44 69 ('D''i') response -> Populates DiscoverInitData
-  PartitionData,    // 44 70 ('D''p') response -> Populates DiscoverPartitionsData
-  StayProfileData, // 44 73 ('D''s') response -> Populates DiscoverStayProfilesData
-  ZoneData,         // 44 5A ('D''Z') response -> Populates DiscoverZonesData
-  Date,          // 44 64 ('D''d') response -> Populates DiscoverTimeData
-  Time,          // 44 74 ('D''t') response -> Populates DiscoverTimeData
-  PanelStatus,  // 53 4E ('S''N') response -> Populates currentPanelStatus (Partitions & Troubles)
-  ReportsEmpty,           // 4E 05 ('N', 0x05) response
+  DiscoverInit,               // 44 69 ('D''i') response -> Populates DiscoverInitData
+  PartitionData,              // 44 70 ('D''p') response -> Populates DiscoverPartitionsData
+  StayProfileData,            // 44 73 ('D''s') response -> Populates DiscoverStayProfilesData
+  ZoneData,                   // 44 5A ('D''Z') response -> Populates DiscoverZonesData
+  Date,                       // 44 64 ('D''d') response -> Populates DiscoverTimeData
+  Time,                       // 44 74 ('D''t') response -> Populates DiscoverTimeData
+  PanelStatus,                // 53 4E ('S''N') response -> Populates currentPanelStatus (Partitions & Troubles)
+  ReportsEmpty,               // 4E 05 ('N', 0x05) response
   ReportsDetail,
-  Normal,                   // 44 4C 00 ('D''L', 0x00) response
-  AlertEvent,              // 44 4C ('D''L') with zone flags
-  ZoneStatus,            // 53 55 ('S''U') response (Zone Update)
-  AuthSuccess,                    // 41 01 ('A', 0x01) response
-  AuthRejected,                   // 41 ('A') [other] response
+  Normal,                     // 44 4C 00 ('D''L', 0x00) response
+  AlertEvent,                 // 44 4C ('D''L') with zone flags
+  ZoneStatus,                 // 53 55 ('S''U') response (Zone Update)
+  AuthSuccess,                // 41 01 ('A', 0x01) response
+  AuthRejected,               // 41 ('A') [other] response
   LogCleared,                 // 57 44 4C ('W''D''L') response
   MalformedFrame,
   UnknownRejection,
@@ -551,11 +549,11 @@ enum class PanelResponseType {
 
 
 enum class HeartbeatStep {
-  DiscoverLog,         // 44 4C (DL)
-  DiscoverReports,     // 44 52 (DR)
-  DiscoverPanelStatus,         // 53 4E (SN)
-  DiscoverZoneStatus,          // 53 55 (SU)
-  WrapAround                 // Wrap-around sentinel (always last)
+  DiscoverLog,                // 44 4C (DL)
+  DiscoverReports,            // 44 52 (DR)
+  DiscoverPanelStatus,        // 53 4E (SN)
+  DiscoverZoneStatus,         // 53 55 (SU)
+  WrapAround                  // Wrap-around sentinel (always last)
 };
 
 
