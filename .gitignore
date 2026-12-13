@@ -1,4 +1,5 @@
 *
 !.gitignore
 !Main/
-secrets.h
+!Main/**
+**/secrets.h
