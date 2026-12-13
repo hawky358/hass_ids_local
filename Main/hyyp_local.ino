@@ -301,7 +301,6 @@ namespace PanelTxProtocol {
     constexpr int PayloadLengthOffset     = 3;    // Internal data stream block size indicator
     constexpr int CommandTypeOffset       = 4;    // Primary category marker ('D', 'A', etc.)
     constexpr int CommandCodeOffset       = 5;    // Specific action sub-token marker ('i', 'd', etc.)
-    
     constexpr int HeaderOverhead          = 7;    // SOF + Type + SEQ + LEN + VAL + CHK + 0x64
   }
   
