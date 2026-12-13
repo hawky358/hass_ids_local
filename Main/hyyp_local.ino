@@ -41,25 +41,25 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
 // --- CONFIGURATION ---
 
-constexpr char otaName[] = "IDS-Network-Spy";
+constexpr char otaName[] = "HYYP Local";
 constexpr uint16_t telnetPort = 23;
 
-// MQTT Broker Configuration Settings
-constexpr char mqtt_server[] = "19200_HA_BROKER_IP"; 
-constexpr uint16_t mqtt_port = 1883;                 
-constexpr char mqtt_user[] = "your_mqtt_username";
-constexpr char mqtt_password[] = "your_mqtt_password";
 
 
 // Target MQTT Publish Topics
-constexpr char topic_alarm_state[] = "ids/alarm/alarm_status";
-constexpr char topic_alarm_event[] = "ids/alarm/alarm_event";
+constexpr char topic_alarm_status[]   = "ids/alarm/alarm_status";
+constexpr char topic_alarm_details[]  = "ids/alarm/alarm_details";
+constexpr char topic_alarm_event[]    = "ids/alarm/alarm_event";
 constexpr char topic_alarm_commands[] = "ids/alarm/alarm_commands";
+constexpr char topic_alarm_avail[]    = "ids/alarm/availability";
+
+unsigned long mqttLastReconnectAttemptMs = 0;
+constexpr unsigned long MQTT_RECONNECT_INTERVAL_MS = 5000;
+
 
 // Maximum expected frame size configuration for the alarm bus
 
-constexpr char ntpServerName[] = "192.168.0.254"; 
-constexpr char posixTimezone[] = "SAST-2";
+
 
 constexpr byte HARDWARE_AUTH_KEY[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
 
@@ -599,61 +599,61 @@ PanelLogEvent pendingLogEvent;
 PanelContactIdReport pendingCidReport;
 
 
-enum SystemState {
-  STATE_BOOT_DISCOVERY,
-  STATE_INITIAL_AUTH,
-  STATE_SYNC_DIRECTORY,     // This is the 'Dp' phase (Pages 0-7)
-  STATE_SYNC_SETTINGS,      // NEW: This is the 'Ds' phase (Pages 0-3)
-  STATE_SYNC_ZONES,         // Future zone sync phase
-  STATE_RUNNING_HEARTBEAT,
-  STATE_ACK_LOG,
-  STATE_ACK_REPORT,
-  STATE_AUTH_FAILED,
-  STATE_NEED_AUTH,
-  STATE_DEBUG_MODE,
-  STATE_TIME_SYNC,
+enum class SystemState {
+  BootDiscovery,
+  InitialAuth,
+  SyncDirectory,     // This is the 'Dp' phase (Pages 0-7)
+  SyncSettings,      // NEW: This is the 'Ds' phase (Pages 0-3)
+  SyncZones,         // Future zone sync phase
+  Heartbeat,
+  AcknowledgeLog,
+  AcknowledgeReport,
+  AuthenticationFailed,
+  AuthenticationRequired,
+  DebugMode,
+  SyncTime,
 };
 
 
 
 
-enum PanelResponseType {
+enum class PanelResponseType {
 
-  PANEL_RESP_DISCOVER_INIT_RECEIVED,          // 44 69 ('D''i') response -> Populates DiscoverInitData
-  PANEL_RESP_DISCOVER_PARTITIONS_RECEIVED,    // 44 70 ('D''p') response -> Populates DiscoverPartitionsData
-  PANEL_RESP_DISCOVER_STAY_PROFILES_RECEIVED, // 44 73 ('D''s') response -> Populates DiscoverStayProfilesData
-  PANEL_RESP_DISCOVER_ZONES_RECEIVED,         // 44 5A ('D''Z') response -> Populates DiscoverZonesData
-  PANEL_RESP_DISCOVER_DATE_RECEIVED,          // 44 64 ('D''d') response -> Populates DiscoverTimeData
-  PANEL_RESP_DISCOVER_TIME_RECEIVED,          // 44 74 ('D''t') response -> Populates DiscoverTimeData
-  PANEL_RESP_DISCOVER_PANEL_STATUS_RECEIVED,  // 53 4E ('S''N') response -> Populates currentPanelStatus (Partitions & Troubles)
+  DiscoverInit,          // 44 69 ('D''i') response -> Populates DiscoverInitData
+  PartitionData,    // 44 70 ('D''p') response -> Populates DiscoverPartitionsData
+  StayProfileData, // 44 73 ('D''s') response -> Populates DiscoverStayProfilesData
+  ZoneData,         // 44 5A ('D''Z') response -> Populates DiscoverZonesData
+  Date,          // 44 64 ('D''d') response -> Populates DiscoverTimeData
+  Time,          // 44 74 ('D''t') response -> Populates DiscoverTimeData
+  PanelStatus,  // 53 4E ('S''N') response -> Populates currentPanelStatus (Partitions & Troubles)
   
 
-  PANEL_RESP_DISCOVER_REPORTS_NONE,           // 4E 05 ('N', 0x05) response
-  PANEL_RESP_DISCOVER_REPORTS_RECEIVED,
-  PANEL_RESP_STATUS_NORMAL,                   // 44 4C 00 ('D''L', 0x00) response
-  PANEL_RESP_STATUS_ALERT_EVENT,              // 44 4C ('D''L') with zone flags
-  PANEL_RESP_ZONE_STATUS_RECEIVED,            // 53 55 ('S''U') response (Zone Update)
+  ReportsEmpty,           // 4E 05 ('N', 0x05) response
+  ReportsDetail,
+  Normal,                   // 44 4C 00 ('D''L', 0x00) response
+  AlertEvent,              // 44 4C ('D''L') with zone flags
+  ZoneStatus,            // 53 55 ('S''U') response (Zone Update)
 
-  PANEL_RESP_AUTH_SUCCESS,                    // 41 01 ('A', 0x01) response
-  PANEL_RESP_AUTH_REJECTED,                   // 41 ('A') [other] response
-  PANEL_RESP_LOG_ACK_SUCCESS,                 // 57 44 4C ('W''D''L') response
-  PANEL_RESP_STATUS_MALFORMED,
-  PANEL_RESP_UNKNOWN_REJECTION,
+  AuthSuccess,                    // 41 01 ('A', 0x01) response
+  AuthRejected,                   // 41 ('A') [other] response
+  LogCleared,                 // 57 44 4C ('W''D''L') response
+  MalformedFrame,
+  UnknownRejection,
 
-  PANEL_RESP_INVALID_OR_CORRUPT,
-  PANEL_RESP_UNKNOWN_TYPE,
+  Invalid,
+  UnknownResponse,
   
 };
 
-enum HeartbeatStep {
-  HB_STEP_DISCOVER_LOG,         // 44 4C (DL)
-  HB_STEP_DISCOVER_REPORTS,     // 44 52 (DR)
-  HB_STEP_PANEL_STATUS,         // 53 4E (SN)
-  HB_STEP_ZONE_STATUS,          // 53 55 (SU)
-  HB_STEP_COUNT                 // Wrap-around sentinel (always last)
+enum class HeartbeatStep {
+  DiscoverLog,         // 44 4C (DL)
+  DiscoverReports,     // 44 52 (DR)
+  DiscoverPanelStatus,         // 53 4E (SN)
+  DiscoverZoneStatus,          // 53 55 (SU)
+  WrapAround                 // Wrap-around sentinel (always last)
 };
 
-HeartbeatStep nextHeartbeatStep = HB_STEP_DISCOVER_LOG;
+HeartbeatStep nextHeartbeatStep = HeartbeatStep::DiscoverLog;
 
 
 
@@ -664,12 +664,12 @@ HeartbeatStep nextHeartbeatStep = HB_STEP_DISCOVER_LOG;
 // Yellow is GND
 const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
 const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
-constexpr int PANEL_RX_BUFFER_SIZE = 64;
-constexpr int PANEL_TX_BUFFER_SIZE = 64;
+constexpr int panelRXBufferSize = 64;
+constexpr int panelTXBufferSize = 64;
 
-const unsigned long TRANSMIT_QUEUE_TIMEOUT = 40;
-const unsigned long AUTH_TIMEOUT = 200;
-byte rxBuffer[PANEL_RX_BUFFER_SIZE];
+const unsigned long transmitQueueTimeout = 40;
+const unsigned long authTimeout = 200;
+byte rxBuffer[panelRXBufferSize];
 int rxIndex = 0;
 
 
@@ -688,8 +688,8 @@ const unsigned long discoveryIntervalMs = 2000; // Poll aggressively during boot
 unsigned long lastFrameSentTime = 0;
 
 // Global system state tracking variable (starts instantly in Discovery mode)
-SystemState currentSystemState = STATE_BOOT_DISCOVERY;
-SystemState postAuthReturnState = STATE_RUNNING_HEARTBEAT;
+SystemState currentSystemState = SystemState::BootDiscovery;
+SystemState postAuthReturnState = SystemState::Heartbeat;
 
 
 // Increase speed of inquiries during boot discovery (e.g., every 250ms)
@@ -732,13 +732,13 @@ constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a tr
 
 // Heartbeat interval timing variables
 unsigned long lastHeartbeatTime = 0;
-constexpr unsigned long heartbeatIntervalMs = 1000; // Drive bus check every 1 second
+constexpr unsigned long heartbeatIntervalMs = 500; // Drive bus check every
 constexpr unsigned long lockTimeoutMs = 100;
 
 bool mqttQuickStatusDirty = false;\
 bool mqttDetailsDirty     = false;
 unsigned long mqttLastQuickStatusPublishMs = 0;
-constexpr unsigned long MQTT_QUICK_STATUS_PERIODIC_INTERVAL_MS = 30000;
+constexpr unsigned long MQTT_QUICK_STATUS_PERIODIC_INTERVAL_MS = 30*1000;
 
 
 // Create the background network listeners required by the library
@@ -752,6 +752,7 @@ NTPClient timeClient(ntpUDP, ntpServerName);
 void setup() {
   initHardwarePins();
   initWiFiNetwork();
+  initMqttService();
   initOTAService();
   initTelnetServer();
   initTimeSyncService();
@@ -771,6 +772,7 @@ void loop() {
   fromTelnetProcessCommands();
   panelEngineStateMachine(now);
   panelEngineStateWatchdog(now);
+  mqttMaintainConnection(now);
   panelEngineMessageHandler(now);
 }
 
@@ -817,14 +819,11 @@ void initTimeSyncService() {
 
 
 
-
-
-
 void panelEngineStateWatchdog(unsigned long now) {
-  static SystemState previousState = STATE_RUNNING_HEARTBEAT;
+  static SystemState previousState = SystemState::Heartbeat;
   static unsigned long stateEnteredMs = 0;
 
-  if (currentSystemState == STATE_DEBUG_MODE){
+  if (currentSystemState == SystemState::DebugMode){
     return;
   }
 
@@ -834,11 +833,11 @@ void panelEngineStateWatchdog(unsigned long now) {
     return;
   }
 
-  if (currentSystemState > STATE_RUNNING_HEARTBEAT) {
+  if (currentSystemState > SystemState::Heartbeat) {
     if (now - stateEnteredMs > STATE_WATCHDOG_TIMEOUT_MS) {
       waitingForPanelResponse = false;
-      currentSystemState = STATE_RUNNING_HEARTBEAT;
-      previousState = STATE_RUNNING_HEARTBEAT;
+      currentSystemState = SystemState::Heartbeat;
+      previousState = SystemState::Heartbeat;
       stateEnteredMs = now;
     }
   }
@@ -853,7 +852,7 @@ void panelEngineDoFullResync() {
   zonePageSyncComplete      = false;
   zoneSyncNeedsAuthNext     = true;
   waitingForPanelResponse   = false;
-  currentSystemState        = STATE_BOOT_DISCOVERY;
+  currentSystemState        = SystemState::BootDiscovery;
 }
 
 
@@ -861,54 +860,54 @@ void panelEngineDoFullResync() {
 
 void panelEngineStateMachine(unsigned long now) {
   switch (currentSystemState) {
-    case STATE_BOOT_DISCOVERY:
+    case SystemState::BootDiscovery:
       panelEngineHandleDiscovery(now);
       break;
 
-    case STATE_INITIAL_AUTH:
+    case SystemState::InitialAuth:
       // Outbound Auth Challenge routine driver handles this window
       toPanelSendAuthChallenge();
       break;
 
-    case STATE_SYNC_DIRECTORY:
+    case SystemState::SyncDirectory:
       // CORRECTED INITIALIZATION STEP: Drive the multi-page Dp directory sync
       panelEngineHandlePartitionSync();
       break;
 
 
-    case STATE_SYNC_SETTINGS:
+    case SystemState::SyncSettings:
       // CORRECTED INITIALIZATION STEP: Drive the multi-page Ds settings sync (Pages 0-3)
       panelEngineHandleStayProfileSync();
       break;
 
-    case STATE_SYNC_ZONES:
+    case SystemState::SyncZones:
       panelEngineHandleZoneSync();
       break;
 
-    case STATE_RUNNING_HEARTBEAT:
+    case SystemState::Heartbeat:
       panelEngineHandleHeartbeat(now);
       panelEngineManageTimeSync(now);
       break;
 
-    case STATE_TIME_SYNC:
+    case SystemState::SyncTime:
       panelEngineManageTimeSync(now);
       break;
 
   
-    case STATE_ACK_LOG:
+    case SystemState::AcknowledgeLog:
       toPanelSendLogAck();
       break;
 
-    case STATE_ACK_REPORT:
+    case SystemState::AcknowledgeReport:
       toPanelSendReportAck();
 
       break;
       
-    case STATE_NEED_AUTH:
+    case SystemState::AuthenticationRequired:
       
       break;
 
-    case STATE_AUTH_FAILED:
+    case SystemState::AuthenticationFailed:
       // Safety dead-end halting loop: Keep the transmitter completely frozen
       break;
 
@@ -932,7 +931,7 @@ void panelEngineManageTimeSync(unsigned long now) {
   }
 
 
-  if (currentSystemState == STATE_TIME_SYNC) {
+  if (currentSystemState == SystemState::SyncTime) {
     if (!waitingForPanelResponse && !currentPanelStatus.panelClock.isTimeValid && currentPanelStatus.panelClock.isDateValid) {
       toPanelSendTimeSyncQuery();
     }
@@ -946,18 +945,18 @@ void panelEngineManageTimeSync(unsigned long now) {
   lastPanelClockCheckTime = now;
   currentPanelStatus.panelClock.isTimeValid = false;
   currentPanelStatus.panelClock.isDateValid = false;
-  currentSystemState = STATE_TIME_SYNC;
+  currentSystemState = SystemState::SyncTime;
   toPanelSendDateSyncQuery();
 }
 
 
 
 void panelEngineCheckInboundTraffic(unsigned long now) {
-  byte temporaryRxStorage[PANEL_RX_BUFFER_SIZE];
-  int freshBytesCount = fromPanelReceiveData(temporaryRxStorage, PANEL_RX_BUFFER_SIZE);
+  byte temporaryRxStorage[panelRXBufferSize];
+  int freshBytesCount = fromPanelReceiveData(temporaryRxStorage, panelRXBufferSize);
 
   for (int i = 0; i < freshBytesCount; i++) {
-    if (rxIndex < PANEL_RX_BUFFER_SIZE) {
+    if (rxIndex < panelRXBufferSize) {
       rxBuffer[rxIndex] = temporaryRxStorage[i];
       rxIndex++;
     }
@@ -976,7 +975,7 @@ void panelEngineCheckInboundTraffic(unsigned long now) {
 void panelEngineMaintainInterlock(unsigned long now) {
   if (!waitingForPanelResponse) return;
   
-  if (currentSystemState == STATE_BOOT_DISCOVERY) {
+  if (currentSystemState == SystemState::BootDiscovery) {
     if (now - lastFrameSentTime >= discoveryIntervalMs) {
       waitingForPanelResponse = false;
       return;
@@ -990,10 +989,10 @@ void panelEngineMaintainInterlock(unsigned long now) {
 
 void panelEngineHandleZoneSync() {
   if (zonePageSyncComplete) {
-    currentSystemState = STATE_RUNNING_HEARTBEAT; 
+    currentSystemState = SystemState::Heartbeat; 
     syncBlockPageIndex = 0x00;
     if (telnetQuietMode) return;
-    toTelnetClientSendLog("BOOT ENGINE: Zone Text Sync Complete (Pages 00-3F processed). Moving to STATE_RUNNING_HEARTBEAT!");
+    toTelnetClientSendLog("BOOT ENGINE: Zone Text Sync Complete (Pages 00-3F processed). Moving to SystemState::Heartbeat!");
     return;
   }
   if (waitingForPanelResponse) return;
@@ -1011,10 +1010,10 @@ void panelEngineHandleZoneSync() {
 
 void panelEngineHandlePartitionSync() {
   if (directoryPageSyncComplete) {
-    currentSystemState = STATE_SYNC_SETTINGS; 
+    currentSystemState = SystemState::SyncSettings; 
     syncBlockPageIndex = 0x00; // Reset pointer cleanly for the next sync phase
     if (telnetQuietMode) return;
-    toTelnetClientSendLog("BOOT ENGINE: Directory Profile Sync Complete (Pages 0-7 loaded). Moving to STATE_SYNC_SETTINGS.");
+    toTelnetClientSendLog("BOOT ENGINE: Directory Profile Sync Complete (Pages 0-7 loaded). Moving to SystemState::SyncSettings.");
     return;
   }
   if (waitingForPanelResponse) return;
@@ -1026,9 +1025,9 @@ void panelEngineHandlePartitionSync() {
 
 void panelEngineHandleStayProfileSync() {
   if (settingsPageSyncComplete) {
-    currentSystemState = STATE_SYNC_ZONES; 
+    currentSystemState = SystemState::SyncZones; 
     syncBlockPageIndex = 0x00; 
-    toTelnetClientSendLog("BOOT ENGINE: Stay Profile Sync Complete (Pages 0-3 processed). Moving to STATE_SYNC_ZONES.");
+    toTelnetClientSendLog("BOOT ENGINE: Stay Profile Sync Complete (Pages 0-3 processed). Moving to SystemState::SyncZones.");
     return;
   }
   if (waitingForPanelResponse) return;
@@ -1043,27 +1042,30 @@ void panelEngineHandleHeartbeat(unsigned long now) {
     lastHeartbeatTime = now;
 
     HeartbeatStep currentStep = nextHeartbeatStep;
-    nextHeartbeatStep = static_cast<HeartbeatStep>((nextHeartbeatStep + 1) % HB_STEP_COUNT);
+    nextHeartbeatStep = static_cast<HeartbeatStep>(
+    (static_cast<int>(nextHeartbeatStep) + 1) % static_cast<int>(HeartbeatStep::WrapAround)
+    );
+
 
     switch (currentStep) {
-      case HB_STEP_DISCOVER_LOG:
+      case HeartbeatStep::DiscoverLog:
         toPanelSendDiscoverLog();
         break;
 
-      case HB_STEP_DISCOVER_REPORTS:
+      case HeartbeatStep::DiscoverReports:
         toPanelSendDiscoverReports();
         break;
 
-      case HB_STEP_PANEL_STATUS:
+      case HeartbeatStep::DiscoverPanelStatus:
         toPanelSendDiscoverPanelStatus();
         break;
 
-      case HB_STEP_ZONE_STATUS:
+      case HeartbeatStep::DiscoverZoneStatus:
         toPanelSendDiscoverZoneStatus();
         break;
 
       default:
-        nextHeartbeatStep = HB_STEP_DISCOVER_LOG;
+        nextHeartbeatStep = HeartbeatStep::DiscoverLog;
         break;
     }
   }
@@ -1088,12 +1090,15 @@ void panelEngineAdvanceSequence() {
 
 
 void panelEngineMessageHandler(unsigned long now) {
-  char jsonBuf[384];
+  char jsonBuf[1280];
+  static char mqttDetailsJsonBuf[4096];
+  bool mqttReady = mqttClient.connected();
 
   // 1. Drain pending 44 4C (DL) Log Event
   if (pendingLogEvent.summary[0] != '\0') {
     mqttBuildLogEventJson(pendingLogEvent, jsonBuf, sizeof(jsonBuf));
     toTelnetClientSendLog(jsonBuf); // Later: mqttClient.publish(topic_alarm_event, jsonBuf)
+    if (mqttReady) mqttClient.publish(topic_alarm_event, jsonBuf);
     memset(&pendingLogEvent, 0, sizeof(PanelLogEvent));
   }
 
@@ -1101,6 +1106,7 @@ void panelEngineMessageHandler(unsigned long now) {
   if (pendingCidReport.summary[0] != '\0') {
     mqttBuildReportEventJson(pendingCidReport, jsonBuf, sizeof(jsonBuf));
     toTelnetClientSendLog(jsonBuf); // Later: mqttClient.publish(topic_alarm_event, jsonBuf)
+    if (mqttReady) mqttClient.publish(topic_alarm_event, jsonBuf);
     memset(&pendingCidReport, 0, sizeof(PanelContactIdReport));
   }
 
@@ -1108,27 +1114,20 @@ void panelEngineMessageHandler(unsigned long now) {
   if (mqttQuickStatusDirty || (now - mqttLastQuickStatusPublishMs >= MQTT_QUICK_STATUS_PERIODIC_INTERVAL_MS)) {
     mqttBuildQuickStatusJson(jsonBuf, sizeof(jsonBuf));
     toTelnetClientSendLog(jsonBuf); // Later: mqttClient.publish(topic_alarm_state, jsonBuf, true)
+    if (mqttReady) mqttClient.publish(topic_alarm_status, jsonBuf, true);
     mqttQuickStatusDirty = false;
     mqttLastQuickStatusPublishMs = now;
   }
 
   // 4. On-demand / Post-Sync Details Snapshot
   if (mqttDetailsDirty) {
-    char detailsBuf[1536];
-    mqttBuildDetailsJson(detailsBuf, sizeof(detailsBuf));
-    toTelnetClientSendLog(detailsBuf); // Later: mqttClient.publish(topic_alarm_details, detailsBuf, true)
+    mqttBuildDetailsJson(mqttDetailsJsonBuf, sizeof(mqttDetailsJsonBuf));
+    toTelnetClientSendLog(mqttDetailsJsonBuf); // Later: mqttClient.publish(topic_alarm_details, detailsBuf, true)
+    if (mqttReady) mqttClient.publish(topic_alarm_details, mqttDetailsJsonBuf, true);
     mqttDetailsDirty = false;
   }
 
 }
-
-
-
-
-
-
-
-
 
 
 
@@ -1159,7 +1158,7 @@ void panelEngineWaitForResponse() {
     yield();
     unsigned long now = millis();
     panelEngineCheckInboundTraffic(now); 
-    if (now - waitTimerStart > TRANSMIT_QUEUE_TIMEOUT) {
+    if (now - waitTimerStart > transmitQueueTimeout) {
       break; 
     }
   }
@@ -1169,12 +1168,12 @@ void panelEngineWaitForResponse() {
 
 void panelEngineWaitForAuth() {
   unsigned long waitTimerStart = millis();
-  while (currentSystemState == STATE_NEED_AUTH) {
+  while (currentSystemState == SystemState::AuthenticationRequired) {
     yield();
     unsigned long now = millis();
     panelEngineCheckInboundTraffic(now); 
-    if (now - waitTimerStart > AUTH_TIMEOUT) {
-      currentSystemState = STATE_RUNNING_HEARTBEAT;
+    if (now - waitTimerStart > authTimeout) {
+      currentSystemState = SystemState::Heartbeat;
       break; 
     }
   }
@@ -1192,24 +1191,24 @@ void panelEngineWaitForAuth() {
   
   switch (responseType) {
 
-    case PANEL_RESP_DISCOVER_INIT_RECEIVED: {
-      if (currentSystemState != STATE_BOOT_DISCOVERY) {
+    case PanelResponseType::DiscoverInit: {
+      if (currentSystemState != SystemState::BootDiscovery) {
         break;
       }
 
       fromPanelParseDiscoveryResponse(buffer, length);
-      currentSystemState = STATE_INITIAL_AUTH;      
+      currentSystemState = SystemState::InitialAuth;      
       waitingForPanelResponse = false; 
       
       toTelnetClientSendLog("fromPANEL: 18-byte 'Di' hardware profile frame ingested successfully!");
-      toTelnetClientSendLog("fromPANEL: State promoted -> STATE_INITIAL_AUTH. Engine unlocked.");
+      toTelnetClientSendLog("fromPANEL: State promoted -> SystemState::InitialAuth. Engine unlocked.");
       break;
     }
 
 
     
-    case PANEL_RESP_DISCOVER_PARTITIONS_RECEIVED: {
-      if (currentSystemState != STATE_SYNC_DIRECTORY) {
+    case PanelResponseType::PartitionData: {
+      if (currentSystemState != SystemState::SyncDirectory) {
         break;
       }
 
@@ -1231,8 +1230,8 @@ void panelEngineWaitForAuth() {
 
 
 
-    case PANEL_RESP_DISCOVER_STAY_PROFILES_RECEIVED: {
-      if (currentSystemState != STATE_SYNC_SETTINGS) {
+    case PanelResponseType::StayProfileData: {
+      if (currentSystemState != SystemState::SyncSettings) {
         break;
       }
 
@@ -1252,9 +1251,9 @@ void panelEngineWaitForAuth() {
 
 
 
-    case PANEL_RESP_DISCOVER_ZONES_RECEIVED: {
+    case PanelResponseType::ZoneData: {
 
-      if (currentSystemState != STATE_SYNC_ZONES) {
+      if (currentSystemState != SystemState::SyncZones) {
         break;
       }
 
@@ -1280,8 +1279,8 @@ void panelEngineWaitForAuth() {
 
 
 
-    case PANEL_RESP_DISCOVER_TIME_RECEIVED: {
-      if (currentSystemState != STATE_TIME_SYNC) {
+    case PanelResponseType::Time: {
+      if (currentSystemState != SystemState::SyncTime) {
         break;
       }
 
@@ -1294,15 +1293,15 @@ void panelEngineWaitForAuth() {
       {
         panelClockCheckIntervalMs = POST_PANEL_SYNC_CLOCK_CHECK_INTERVAL_MS;
       }
-      currentSystemState = STATE_RUNNING_HEARTBEAT;
+      currentSystemState = SystemState::Heartbeat;
       postAuthReturnState = currentSystemState;
       waitingForPanelResponse = false;
       break;
     }
 
 
-    case PANEL_RESP_DISCOVER_PANEL_STATUS_RECEIVED: {
-      if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
+    case PanelResponseType::PanelStatus: {
+      if (currentSystemState != SystemState::Heartbeat) {
         break;
       }
       fromPanelParseDiscoverPanelStatus(buffer, length);
@@ -1312,8 +1311,8 @@ void panelEngineWaitForAuth() {
 
 
 
-    case PANEL_RESP_DISCOVER_DATE_RECEIVED: {
-      if (currentSystemState != STATE_TIME_SYNC) {
+    case PanelResponseType::Date: {
+      if (currentSystemState != SystemState::SyncTime) {
         break;
       }
       fromPanelParseDateResponse(buffer, length, currentPanelStatus.panelClock);
@@ -1323,13 +1322,13 @@ void panelEngineWaitForAuth() {
 
 
       
-    case PANEL_RESP_DISCOVER_REPORTS_NONE:{
+    case PanelResponseType::ReportsEmpty:{
       break;
     }
 
 
-    case PANEL_RESP_DISCOVER_REPORTS_RECEIVED: {
-      if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
+    case PanelResponseType::ReportsDetail: {
+      if (currentSystemState != SystemState::Heartbeat) {
         break;
       }
 
@@ -1342,19 +1341,19 @@ void panelEngineWaitForAuth() {
         toTelnetClientSendLog(logLine);
       }
 
-      currentSystemState = STATE_ACK_REPORT;
+      currentSystemState = SystemState::AcknowledgeReport;
       waitingForPanelResponse = false;
       break;
     }
 
 
 
-    case PANEL_RESP_STATUS_NORMAL:{
+    case PanelResponseType::Normal:{
       break;
     }
 
-    case PANEL_RESP_ZONE_STATUS_RECEIVED: {
-      if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
+    case PanelResponseType::ZoneStatus: {
+      if (currentSystemState != SystemState::Heartbeat) {
         break;
       }
       fromPanelParseZoneStatus(buffer, length);
@@ -1362,8 +1361,8 @@ void panelEngineWaitForAuth() {
       break;
     }
 
-    case PANEL_RESP_STATUS_ALERT_EVENT: {
-      if (currentSystemState != STATE_RUNNING_HEARTBEAT) {
+    case PanelResponseType::AlertEvent: {
+      if (currentSystemState != SystemState::Heartbeat) {
         break;
       }
 
@@ -1378,7 +1377,7 @@ void panelEngineWaitForAuth() {
         toTelnetClientSendLog(logLine);
       }
 
-      currentSystemState = STATE_ACK_LOG;
+      currentSystemState = SystemState::AcknowledgeLog;
       waitingForPanelResponse = false;
       break;
     }
@@ -1387,17 +1386,17 @@ void panelEngineWaitForAuth() {
 
 
 
-    case PANEL_RESP_AUTH_SUCCESS:{
-      if (currentSystemState == STATE_INITIAL_AUTH) {
+    case PanelResponseType::AuthSuccess:{
+      if (currentSystemState == SystemState::InitialAuth) {
         // Step forward into the structural database download state!
-        currentSystemState = STATE_SYNC_DIRECTORY;
+        currentSystemState = SystemState::SyncDirectory;
         waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
         
-        toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to STATE_SYNC_DIRECTORY.");
+        toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to SystemState::SyncDirectory.");
         break;
       }
 
-      if (currentSystemState == STATE_NEED_AUTH) {
+      if (currentSystemState == SystemState::AuthenticationRequired) {
         // toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to previous state.");
         currentSystemState = postAuthReturnState;
         waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
@@ -1407,19 +1406,19 @@ void panelEngineWaitForAuth() {
       break;
     }
       
-    case PANEL_RESP_AUTH_REJECTED:{
+    case PanelResponseType::AuthRejected:{
       // FAIL-SAFE PATH: A serious authentication failure has occurred!
-      currentSystemState = STATE_AUTH_FAILED;
+      currentSystemState = SystemState::AuthenticationFailed;
       waitingForPanelResponse = true; // Permanently FREEZE the transmitter gate
       
       toTelnetClientSendLog("CRITICAL ERROR: PANEL REJECTED SECURITY TOKENS!");
-      toTelnetClientSendLog("CRITICAL ERROR: System frozen in STATE_AUTH_FAILED for security.");
+      toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
       break;
     }
 
 
-    case PANEL_RESP_LOG_ACK_SUCCESS:{
-      currentSystemState = STATE_RUNNING_HEARTBEAT;
+    case PanelResponseType::LogCleared:{
+      currentSystemState = SystemState::Heartbeat;
       waitingForPanelResponse = false; 
       break;
     }
@@ -1427,16 +1426,16 @@ void panelEngineWaitForAuth() {
 
 
 
-    case PANEL_RESP_UNKNOWN_REJECTION:{
-      currentSystemState = STATE_AUTH_FAILED;
+    case PanelResponseType::UnknownRejection:{
+      currentSystemState = SystemState::AuthenticationFailed;
       waitingForPanelResponse = true; // Permanently FREEZE the transmitter gate
       
       toTelnetClientSendLog("CRITICAL ERROR: UNKNOWN PANEL REJECTION!");
-      toTelnetClientSendLog("CRITICAL ERROR: System frozen in STATE_AUTH_FAILED for security.");
+      toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
       break;
     }
 
-    case PANEL_RESP_INVALID_OR_CORRUPT:{
+    case PanelResponseType::Invalid:{
       waitingForPanelResponse = false; 
       break;
     }
@@ -1452,7 +1451,7 @@ void panelEngineWaitForAuth() {
 PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomingLength) {
   // 1. Structural Validation Guard
   if (!utilIsIncomingFrameValid(incomingBuffer, incomingLength)) {
-    return PANEL_RESP_INVALID_OR_CORRUPT;
+    return PanelResponseType::Invalid;
   }
   
   // 2. Local evaluation variables matched to updated namespace offsets
@@ -1466,14 +1465,14 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   if (msgType == PanelRxProtocol::DiscoverInitFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverInitFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverInitFrame::CommandCode) {
-    return PANEL_RESP_DISCOVER_INIT_RECEIVED;
+    return PanelResponseType::DiscoverInit;
   }
 
   // Match 'R' + 'D' + 'p' -> Panel responded with Directory Profile Page Data
   if (msgType == PanelRxProtocol::DiscoverPartitionsFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverPartitionsFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverPartitionsFrame::CommandCode) {
-    return PANEL_RESP_DISCOVER_PARTITIONS_RECEIVED;
+    return PanelResponseType::PartitionData;
   }
 
 
@@ -1481,7 +1480,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   if (msgType == PanelRxProtocol::DiscoverStayProfilesFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverStayProfilesFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverStayProfilesFrame::CommandCode) {
-    return PANEL_RESP_DISCOVER_STAY_PROFILES_RECEIVED;
+    return PanelResponseType::StayProfileData;
   }
 
 
@@ -1489,7 +1488,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   if (msgType == PanelRxProtocol::DiscoverZonesFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverZonesFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverZonesFrame::CommandCode) {
-    return PANEL_RESP_DISCOVER_ZONES_RECEIVED;
+    return PanelResponseType::ZoneData;
   }
 
 
@@ -1497,7 +1496,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   if (msgType == PanelRxProtocol::DiscoverDateFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverDateFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverDateFrame::CommandCode) {
-      return PANEL_RESP_DISCOVER_DATE_RECEIVED;       
+      return PanelResponseType::Date;       
   }
 
 
@@ -1505,7 +1504,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   if (msgType == PanelRxProtocol::DiscoverTimeFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverTimeFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverTimeFrame::CommandCode) {
-      return PANEL_RESP_DISCOVER_TIME_RECEIVED;       
+      return PanelResponseType::Time;       
   }
 
 // Match 'H' + 'N' + 0x05 -> Panel reports its event queue is completely empty
@@ -1514,7 +1513,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandType == PanelRxProtocol::DiscoverReportsNoneFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverReportsNoneFrame::CommandCode) {
     
-    return PANEL_RESP_DISCOVER_REPORTS_NONE;
+    return PanelResponseType::ReportsEmpty;
   }
 
   // Match 'r' + 'D' + 'R' -> Panel responded with active hardware specs data
@@ -1522,7 +1521,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandType == PanelRxProtocol::DiscoverReportsAvailableFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverReportsAvailableFrame::CommandCode) {
     
-    return PANEL_RESP_DISCOVER_REPORTS_RECEIVED;
+    return PanelResponseType::ReportsDetail;
   }
 
 
@@ -1532,15 +1531,15 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandCode == PanelRxProtocol::DiscoverLogFrame::CommandCode) {
     
     if (payLoadLength == PanelRxProtocol::DiscoverLogFrame::EmptyLength) {
-      return PANEL_RESP_STATUS_NORMAL; // Standard empty heartbeat pulse
+      return PanelResponseType::Normal; // Standard empty heartbeat pulse
     } 
     
     if (payLoadLength > PanelRxProtocol::DiscoverLogFrame::EmptyLength) {
 
-      return PANEL_RESP_STATUS_ALERT_EVENT; // Contains live event data!
+      return PanelResponseType::AlertEvent; // Contains live event data!
     } 
     
-    return PANEL_RESP_STATUS_MALFORMED;
+    return PanelResponseType::MalformedFrame;
   }
 
 
@@ -1549,7 +1548,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandType == PanelRxProtocol::ZoneStatusFrame::CommandType && 
       commandCode == PanelRxProtocol::ZoneStatusFrame::CommandCode) {
     
-    return PANEL_RESP_ZONE_STATUS_RECEIVED;
+    return PanelResponseType::ZoneStatus;
   }
 
 
@@ -1558,7 +1557,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandType == PanelRxProtocol::DiscoverPanelStatusFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverPanelStatusFrame::CommandCode) {
     
-    return PANEL_RESP_DISCOVER_PANEL_STATUS_RECEIVED;
+    return PanelResponseType::PanelStatus;
   }
 
 
@@ -1572,25 +1571,25 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
     // Evaluate the specific command code from the offset index slot
     if (commandCode == PanelRxProtocol::HandshakeStatusFrame::CommandCodeAuthSuccess) {
       // toTelnetClientSendLog("PARSER: Security token accepted (0x01)!");
-      return PANEL_RESP_AUTH_SUCCESS; 
+      return PanelResponseType::AuthSuccess; 
     } 
     if (commandCode == PanelRxProtocol::HandshakeStatusFrame::CommandCodeLogAckSuccess) {
       // toTelnetClientSendLog("PARSER: Log record cleared successfully (0x02)!");
-      return PANEL_RESP_LOG_ACK_SUCCESS;
+      return PanelResponseType::LogCleared;
     } 
      
     toTelnetClientSendLog("PARSER: Warning - Unhandled status parameter code received.");
-    return PANEL_RESP_UNKNOWN_REJECTION; 
+    return PanelResponseType::UnknownRejection; 
     
   }
 
-  return PANEL_RESP_UNKNOWN_TYPE; 
+  return PanelResponseType::UnknownResponse; 
 }
 
 
 
 void toPanelSendDeviceInquiry() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
+  byte txBuffer[panelTXBufferSize]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverInitFrame::MsgType;
@@ -1604,7 +1603,7 @@ void toPanelSendDeviceInquiry() {
 
 
 void toPanelSendDiscoverLog() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
+  byte txBuffer[panelTXBufferSize]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverLogFrame::MsgType;
@@ -1619,7 +1618,7 @@ void toPanelSendDiscoverLog() {
 
 
 void toPanelSendDiscoverReports() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE];
+  byte txBuffer[panelTXBufferSize];
   
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverReportsFrame::MsgType;
@@ -1636,7 +1635,7 @@ void toPanelSendDiscoverReports() {
 void toPanelSendDiscoverPanelStatus() {
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[PANEL_TX_BUFFER_SIZE];
+  byte txBuffer[panelTXBufferSize];
   
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverPanelStatusFrame::MsgType;
@@ -1652,7 +1651,7 @@ void toPanelSendDiscoverPanelStatus() {
 void toPanelSendDiscoverZoneStatus() {
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[PANEL_TX_BUFFER_SIZE];
+  byte txBuffer[panelTXBufferSize];
   
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverZoneStatusFrame::MsgType;
@@ -1670,13 +1669,13 @@ void toPanelSendDiscoverZoneStatus() {
 
 
 void toPanelQueueAuthChallenge() {
-  // toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to STATE_NEED_AUTH.");
+  // toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to SystemState::AuthenticationRequired.");
 
-  if (currentSystemState != STATE_NEED_AUTH) {
+  if (currentSystemState != SystemState::AuthenticationRequired) {
     postAuthReturnState = currentSystemState;
   }
   panelEngineWaitForResponse();
-  currentSystemState = STATE_NEED_AUTH;
+  currentSystemState = SystemState::AuthenticationRequired;
   toPanelSendAuthChallenge();
 
   panelEngineWaitForAuth();
@@ -1684,7 +1683,7 @@ void toPanelQueueAuthChallenge() {
 
 
 void toPanelSendAuthChallenge() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE];
+  byte txBuffer[panelTXBufferSize];
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::AuthChallengeFrame::MsgType;
@@ -1704,7 +1703,7 @@ void toPanelSendAuthChallenge() {
 
 
 void toPanelRequestDirectoryPage() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverPartitionsFrame::MsgType;
@@ -1725,7 +1724,7 @@ void toPanelRequestDirectoryPage() {
 
 
 void toPanelRequestZonePage() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
+  byte txBuffer[panelTXBufferSize]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverZonesFrame::MsgType;
@@ -1743,7 +1742,7 @@ void toPanelRequestZonePage() {
 
 
 void toPanelRequestSettingsPage() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverStayProfilesFrame::MsgType;
@@ -1761,7 +1760,7 @@ void toPanelRequestSettingsPage() {
 void toPanelSendTimeSyncQuery() {
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverTimeFrame::MsgType;
@@ -1777,7 +1776,7 @@ void toPanelSendTimeSyncQuery() {
 void toPanelSendDateSyncQuery() {
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverDateFrame::MsgType;
@@ -1795,7 +1794,7 @@ void toPanelSendDateSyncQuery() {
 void toPanelSendTimeUpdate() {
   toPanelQueueAuthChallenge();
   panelClockCheckIntervalMs = POST_PANEL_SYNC_CLOCK_CHECK_INTERVAL_MS;
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
   time_t nowSeconds;
   time(&nowSeconds);
   struct tm *timeStructure = localtime(&nowSeconds);
@@ -1820,7 +1819,7 @@ void toPanelSendTimeUpdate() {
 void toPanelSendLogAck() {
   if (waitingForPanelResponse) return;
 
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
+  byte txBuffer[panelTXBufferSize]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::LogAckFrame::MsgType;
@@ -1836,7 +1835,7 @@ void toPanelSendLogAck() {
 
 void toPanelSendReportAck() {
   if (waitingForPanelResponse) return;
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; 
+  byte txBuffer[panelTXBufferSize]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::ReportAckFrame::MsgType;
@@ -1847,7 +1846,7 @@ void toPanelSendReportAck() {
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
   waitingForPanelResponse = false;
-  currentSystemState = STATE_RUNNING_HEARTBEAT;
+  currentSystemState = SystemState::Heartbeat;
 }
 
 
@@ -1856,7 +1855,7 @@ void toPanelSendReportAck() {
 
 
 void toPanelSendRequestAuth() {
-  byte txBuffer[PANEL_TX_BUFFER_SIZE];
+  byte txBuffer[panelTXBufferSize];
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::RequestAuthFrame::MsgType;
@@ -1882,7 +1881,7 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, bool stayArm, int stay
 
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[PANEL_TX_BUFFER_SIZE];
+  byte txBuffer[panelTXBufferSize];
 
   // 1. Pack the structural frame envelope from your Tx protocol rules
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
@@ -1938,7 +1937,7 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
 
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[PANEL_TX_BUFFER_SIZE]; // Light stack space allocation with zero overhead
+  byte txBuffer[panelTXBufferSize]; // Light stack space allocation with zero overhead
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::BypassCommandFrame::MsgType;
   txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::BypassCommandFrame::PayloadLength;
@@ -1989,11 +1988,11 @@ void toPanelSendRawFrame(String hexString) {
   hexString.trim();
   if (hexString.length() == 0) return;
 
-  byte rawTXBuffer[PANEL_TX_BUFFER_SIZE];
+  byte rawTXBuffer[panelTXBufferSize];
   int byteCount = 0;
   
   int spaceIndex = 0;
-  while (hexString.length() > 0 && byteCount < PANEL_TX_BUFFER_SIZE) {
+  while (hexString.length() > 0 && byteCount < panelTXBufferSize) {
     spaceIndex = hexString.indexOf(' ');
     String byteString = "";
     
@@ -2105,26 +2104,50 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
   const char* stateLabel = (outReport.eventState == 3) ? "Restore/Close" : "Event/Open";
 
   switch (outReport.eventCode) {
+
+
+     case 400: { // Away Arm / Disarm by User (target = 130 + userNumber)
+      const char* actionLabel = (outReport.eventState == 3) ? "Armed Away" : "Disarmed";
+      int userNum = (outReport.userOrZoneNumber > 130) ? (outReport.userOrZoneNumber - 130) : outReport.userOrZoneNumber;
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "Partition %d %s by User %d", outReport.partitionNumber, actionLabel, userNum);
+      break;
+    }
+
     case 401: { // Away Arm / Disarm by User
       snprintf(outReport.summary, sizeof(outReport.summary),
-               "P%d %s (Away) by User %d",
+               "Partition %d %s (Away) by User %d",
                outReport.partitionNumber,
                (outReport.eventState == 3) ? "Armed Away" : "Disarmed",
                outReport.userOrZoneNumber);
       break;
     }
 
+
+
+
     case 406: { // Alarm Canceled by User
       snprintf(outReport.summary, sizeof(outReport.summary),
-               "P%d Alarm Canceled by User %d",
+               "Partition %d Alarm Canceled by User %d",
                outReport.partitionNumber, outReport.userOrZoneNumber);
       break;
     }
 
-  
+
+
+    case 409: { // Keyswitch / Remote Arm Away / Disarm
+      const char* actionLabel = (outReport.eventState == 3) ? "Armed Away" : "Disarmed";
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "Partition %d %s via Keyswitch/Remote", outReport.partitionNumber, actionLabel);
+      break;
+    }
+
+    
+
+
     case 132: { // Interior Burglary Zone Alarm
       snprintf(outReport.summary, sizeof(outReport.summary),
-               "P%d Interior Burglary %s on Zone %d",
+               "Partition %d Interior Burglary %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
       break;
     }
@@ -2132,45 +2155,43 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
 
     case 136: { // Outdoor / Perimeter Burglary Zone Alarm
       snprintf(outReport.summary, sizeof(outReport.summary),
-               "P%d Perimeter Burglary %s on Zone %d",
+               "Partition %d Perimeter Burglary %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
       break;
     }
 
 
-    case 441: { // Stay Arm / Disarm
-      if (outReport.eventState == 3 && outReport.userOrZoneNumber >= 131 && outReport.userOrZoneNumber <= 134) {
-        int stayProfile = outReport.userOrZoneNumber - 130;
+    case 441: { // Stay Arm / Disarm by User (target = 130 + userNumber)
+      const char* actionLabel = (outReport.eventState == 3) ? "Stay Armed" : "Stay Disarmed";
+      if (outReport.userOrZoneNumber > 130) {
+        int userNum = outReport.userOrZoneNumber - 130;
         snprintf(outReport.summary, sizeof(outReport.summary),
-                 "P%d Stay Armed (Profile %d)",
-                 outReport.partitionNumber, stayProfile);
+                 "Partition %d %s by User %d", outReport.partitionNumber, actionLabel, userNum);
       } else {
         snprintf(outReport.summary, sizeof(outReport.summary),
-                 "P%d %s (Stay) by User %d",
-                 outReport.partitionNumber,
-                 (outReport.eventState == 3) ? "Stay Armed" : "Disarmed",
-                 outReport.userOrZoneNumber);
+                 "Partition %d %s by User %d", outReport.partitionNumber, actionLabel, outReport.userOrZoneNumber);
       }
       break;
     }
 
+
     case 130: { // Burglary Zone Alarm
       snprintf(outReport.summary, sizeof(outReport.summary),
-               "P%d Burglary %s on Zone %d",
+               "Partition %d Burglary %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
       break;
     }
 
     case 137: { // Tamper
       snprintf(outReport.summary, sizeof(outReport.summary),
-               "P%d Tamper %s on Zone %d",
+               "Partition %d Tamper %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
       break;
     }
 
     case 570: { // Zone Bypass / Unbypass
       snprintf(outReport.summary, sizeof(outReport.summary),
-               "P%d Zone %d %s",
+               "Partition %d Zone %d %s",
                outReport.partitionNumber, outReport.userOrZoneNumber,
                (outReport.eventState == 3) ? "Unbypassed" : "Bypassed");
       break;
@@ -2302,6 +2323,18 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
+    case 0x0D: { // AC Mains Power Fail
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "AC Mains Power Fail");
+      break;
+    }
+
+    case 0x18: { // AC Mains Power Restored
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "AC Mains Power Restored");
+      break;
+    }
+
     case 0x36: { // Partition Stay Disarmed
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       outEvent.partitionNumber   = partNum;
@@ -2325,6 +2358,28 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
                "Zone %d %s", zoneNum, isBypassed ? "Bypassed" : "Unbypassed");
       break;
     }
+
+
+    case 0x55: { // Partition Exit Delay Started
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      outEvent.partitionNumber = partNum;
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Partition %d Exit Delay Started", partNum);
+      break;
+    }
+
+
+
+
+    case 0x57: { // Zone Unbypassed
+      int zoneNum = outEvent.eventTarget + 1;
+      outEvent.zoneNumber = zoneNum;
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Zone %d Unbypassed", zoneNum);
+      break;
+    }
+
+
 
     default: {
       snprintf(outEvent.summary, sizeof(outEvent.summary),
@@ -3486,6 +3541,101 @@ void utilFinaliseFrame(byte* frame) {
 
 
 
+
+
+
+
+void mqttOnMessageReceived(char* topic, byte* payload, unsigned int length) {
+  if (strcmp(topic, topic_alarm_commands) != 0) {
+    return;
+  }
+
+  char cmdBuf[128];
+  size_t copyLen = (length < sizeof(cmdBuf) - 1) ? length : (sizeof(cmdBuf) - 1);
+  memcpy(cmdBuf, payload, copyLen);
+  cmdBuf[copyLen] = '\0';
+
+  // Trim trailing whitespace / newlines
+  while (copyLen > 0 && (cmdBuf[copyLen - 1] == '\r' || cmdBuf[copyLen - 1] == '\n' || cmdBuf[copyLen - 1] == ' ')) {
+    cmdBuf[--copyLen] = '\0';
+  }
+  if (copyLen == 0) {
+    return;
+  }
+
+  char logBuf[160];
+  if (systemProcessCommand(cmdBuf)) {
+    snprintf(logBuf, sizeof(logBuf), "fromMQTT: Executed '%s'", cmdBuf);
+  } else {
+    snprintf(logBuf, sizeof(logBuf), "fromMQTT: Invalid command '%s'", cmdBuf);
+  }
+  toTelnetClientSendLog(logBuf);
+}
+
+
+void initMqttService() {
+  mqttClient.setServer(mqtt_server, mqtt_port);
+  mqttClient.setBufferSize(4096); // Required so 4KB details JSON fits in a single packet
+  mqttClient.setCallback(mqttOnMessageReceived);
+}
+
+void mqttMaintainConnection(unsigned long now) {
+  if (WiFi.status() != WL_CONNECTED) {
+    return;
+  }
+
+  if (!mqttClient.connected()) {
+    if (now - mqttLastReconnectAttemptMs >= MQTT_RECONNECT_INTERVAL_MS) {
+      mqttLastReconnectAttemptMs = now;
+
+      if (mqttClient.connect(otaName, mqtt_user, mqtt_password,
+                             topic_alarm_avail, 0, true, "offline")) {
+        toTelnetClientSendLog("MQTT: Connected to broker.");
+        mqttClient.publish(topic_alarm_avail, "online", true);
+        mqttClient.subscribe(topic_alarm_commands);
+
+        // Push fresh status & details immediately on reconnect
+        mqttQuickStatusDirty = true;
+        mqttDetailsDirty     = true;
+      } else {
+        char errBuf[64];
+        snprintf(errBuf, sizeof(errBuf), "MQTT: Connect failed (rc=%d), retrying in 5s...", mqttClient.state());
+        toTelnetClientSendLog(errBuf);
+      }
+    }
+    return;
+  }
+
+  mqttClient.loop();
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
   if (outBuf == NULL || bufSize == 0) return;
 
@@ -3655,7 +3805,7 @@ void mqttBuildLogEventJson(const PanelLogEvent& ev, char* outBuf, size_t bufSize
   if (outBuf == NULL || bufSize == 0) return;
 
   snprintf(outBuf, bufSize,
-           "{\"src\":\"DL\",\"ts\":\"%04d-%02d-%02d %02d:%02d:%02d\",\"code\":%u,\"p\":%d,\"prof\":%d,\"z\":%d,\"msg\":\"%s\"}",
+           "{\"source\":\"DL\",\"timestamp\":\"%04d-%02d-%02d %02d:%02d:%02d\",\"eventcode\":%u,\"partition\":%d,\"stayprofile\":%d,\"zonenumber\":%d,\"msg\":\"%s\"}",
            2000 + ev.timestamp.year,
            ev.timestamp.month,
            ev.timestamp.day,
@@ -3675,7 +3825,7 @@ void mqttBuildReportEventJson(const PanelContactIdReport& rep, char* outBuf, siz
   if (outBuf == NULL || bufSize == 0) return;
 
   snprintf(outBuf, bufSize,
-           "{\"src\":\"DR\",\"acct\":\"%s\",\"state\":%d,\"cid\":%d,\"p\":%d,\"target\":%d,\"msg\":\"%s\"}",
+           "{\"Source\":\"DR\",\"Account\":\"%s\",\"eventstate\":%d,\"eventcode\":%d,\"partition\":%d,\"target\":%d,\"msg\":\"%s\"}",
            rep.account,
            rep.eventState,
            rep.eventCode,
@@ -3940,7 +4090,7 @@ void toTelnetPrintHelp() {
   toTelnetClientSendLog("  poll <panel | zones | all>       - Request live SN / SU status frames");
   toTelnetClientSendLog("  synctime                         - Push ESP time to panel");
   toTelnetClientSendLog("  auth                             - Send auth challenge");
-  toTelnetClientSendLog("  debug <on | off>                 - Toggle STATE_DEBUG_MODE");
+  toTelnetClientSendLog("  debug <on | off>                 - Toggle SystemState::DebugMode");
   toTelnetClientSendLog("  raw <hex bytes...>               - Inject raw hex frame");
 }
 
@@ -3962,7 +4112,7 @@ void toTelnetPrintStatus() {
   toTelnetClientSendLog("=== PANEL STATUS OVERVIEW ===");
 
   snprintf(line, sizeof(line), "State   : %s | Model: %s",
-           (currentSystemState == STATE_DEBUG_MODE) ? "DEBUG_MODE" : "RUNNING_HEARTBEAT",
+           (currentSystemState == SystemState::DebugMode) ? "DEBUG_MODE" : "RUNNING_HEARTBEAT",
            (currentPanelStatus.panelModelCode[0] != '\0') ? currentPanelStatus.panelModelCode : "UNKNOWN");
   toTelnetClientSendLog(line);
 
@@ -4217,13 +4367,9 @@ void fromTelnetProcessCommands() {
 
   if (strcmp(cmd, "json") == 0) {
     if (argc >= 2 && strcmp(argv[1], "q") == 0) {
-      char jsonBuf[384];
-      mqttBuildQuickStatusJson(jsonBuf, sizeof(jsonBuf));
-      toTelnetClientSendLog(jsonBuf);
+      mqttQuickStatusDirty = true;
     } else if (argc >= 2 && strcmp(argv[1], "d") == 0) {
-      char detailsBuf[1536];
-      mqttBuildDetailsJson(detailsBuf, sizeof(detailsBuf));
-      toTelnetClientSendLog(detailsBuf);
+      mqttDetailsDirty = true;
     } else {
       toTelnetClientSendLog("Error: Usage 'json <q | d>'");
     }
@@ -4260,11 +4406,11 @@ void fromTelnetProcessCommands() {
       return;
     }
     if (strcmp(argv[1], "on") == 0) {
-      currentSystemState = STATE_DEBUG_MODE;
-      toTelnetClientSendLog("fromTELNET: Debugging Enabled (STATE_DEBUG_MODE).");
+      currentSystemState = SystemState::DebugMode;
+      toTelnetClientSendLog("fromTELNET: Debugging Enabled (SystemState::DebugMode).");
     } else if (strcmp(argv[1], "off") == 0) {
-      currentSystemState = STATE_RUNNING_HEARTBEAT;
-      toTelnetClientSendLog("fromTELNET: Debugging Disabled (STATE_RUNNING_HEARTBEAT).");
+      currentSystemState = SystemState::Heartbeat;
+      toTelnetClientSendLog("fromTELNET: Debugging Disabled (SystemState::Heartbeat).");
     } else {
       toTelnetClientSendLog("Error: Usage 'debug <on | off>'");
     }
