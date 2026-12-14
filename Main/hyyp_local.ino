@@ -133,8 +133,10 @@ namespace PanelRxProtocol { //From panel
     constexpr int EventTargetOffset   = 13;
     constexpr int EventStateOffset    = 14;
   }
- 
-  namespace DiscoverReportsNoneFrame {
+
+
+ //This seems to be a general "No" reply. If you send the wrong pin, then it also replies with that - Look at implementing something to capture that (For now assume the person knows their pin)
+  namespace DiscoverReportsNoneFrame {   
     constexpr byte MsgType        = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType   = 0x4E; // 'N' (Device Ready Category)
     constexpr byte CommandCode   = 0x05; // Ready confirmation parameter bit
@@ -344,7 +346,7 @@ namespace PanelTxProtocol {
   namespace AuthChallengeFrame {
     constexpr byte MsgType       = 0x43; // 'C' (Challenge Format)
     constexpr byte CommandType   = 0x41; // 'A'
-    constexpr byte CommandCode   = 0x53; // 'S' (Authentication Seed)
+    constexpr byte CommandCode   = 0x53; // 'S'
     constexpr byte PayloadLength = 0x08; // 2 token bytes + 6 key bytes = 8 payload bytes
     constexpr int KeyStartOffset = 6;    // Index where the 6-byte cryptographic key payload begins
     constexpr int KeyLen         = 6;    // Fixed character count of the hardware signature key
@@ -578,7 +580,7 @@ SoftwareSerial panelBusSerial;
 
 constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a transmission
 constexpr unsigned long lockTimeoutMs = 100;
-constexpr unsigned long transmitQueueTimeoutMs = 40;
+constexpr unsigned long busIdleTimeoutMs = 40;
 constexpr unsigned long authTimeoutMs = 200;
 constexpr unsigned long discoveryIntervalMs = 2000; // Poll aggressively during boot
 constexpr unsigned long heartbeatIntervalMs = 500; // Drive bus check every
@@ -615,7 +617,7 @@ PanelContactIdReport pendingCidReport;
 //  Network, MQTT & Telnet Services
 // ----------------------------------------------------------------------------
 
-constexpr char otaName[] = "HYYP Local";
+constexpr char otaName[] = "HYYP_Local";
 constexpr uint16_t telnetPort = 23;
 bool telnetQuietMode = false;
 WiFiClient espClient;           
@@ -635,6 +637,8 @@ bool mqttQuickStatusDirty = false;
 bool mqttDetailStatusDirty = false;
 unsigned long mqttLastQuickStatusPublishMs = 0;
 constexpr unsigned long mqttQuickStatusSendIntervalMs = 30*1000;
+constexpr unsigned int mqttJsonBufferSize = 5120;
+constexpr unsigned int mqttClientBufferSize = mqttJsonBufferSize;
 
 // ----------------------------------------------------------------------------
 //  Time & NTP Synchronization
@@ -650,7 +654,7 @@ bool panelClockRequiresSync = false;
 
 
 constexpr unsigned long initialNtpCheckIntervalMs = 60 * 1000;
-constexpr unsigned long postSyncNtpCheckIntervalMs = 10 * 60 * 1000;
+constexpr unsigned long postSyncNtpCheckIntervalMs = 60 * 60 * 1000;
 unsigned long ntpIntervalMs = initialNtpCheckIntervalMs;
 unsigned long lastNtpAttemptTimeMs = 0;
 WiFiUDP ntpUDP;
@@ -695,7 +699,7 @@ void initHardwarePins() {
 
 void initWiFiNetwork() {
   WiFi.mode(WIFI_STA);
-  WiFi.begin(ssid, password); 
+  WiFi.begin(wifi_ssid, wifi_password); 
 }
 
 
@@ -725,7 +729,7 @@ void initTimeSyncService() {
 
 void initMqttService() {
   mqttClient.setServer(mqtt_server, mqtt_port);
-  mqttClient.setBufferSize(4096); // Required so 4KB details JSON fits in a single packet
+  mqttClient.setBufferSize(mqttClientBufferSize);
   mqttClient.setCallback(mqttOnMessageReceived);
 }
 
@@ -741,18 +745,16 @@ void panelEngineStateMachine(unsigned long now) {
       break;
 
     case SystemState::InitialAuth:
-      // Outbound Auth Challenge routine driver handles this window
+      if (waitingForPanelResponse) return;
       toPanelSendAuthChallenge();
       break;
 
     case SystemState::SyncDirectory:
-      // CORRECTED INITIALIZATION STEP: Drive the multi-page Dp directory sync
       panelEngineHandlePartitionSync();
       break;
 
 
     case SystemState::SyncSettings:
-      // CORRECTED INITIALIZATION STEP: Drive the multi-page Ds settings sync (Pages 0-3)
       panelEngineHandleStayProfileSync();
       break;
 
@@ -784,7 +786,6 @@ void panelEngineStateMachine(unsigned long now) {
       break;
 
     case SystemState::AuthenticationFailed:
-      // Safety dead-end halting loop: Keep the transmitter completely frozen
       break;
 
     default:
@@ -955,40 +956,39 @@ void panelEngineManageTimeSync(unsigned long now) {
 
 
 void panelEngineMessageHandler(unsigned long now) {
-  char jsonBuf[1280];
-  static char mqttDetailsJsonBuf[4096];
+  static char mqttJsonBuf[mqttJsonBufferSize];
   bool mqttReady = mqttClient.connected();
 
   // 1. Drain pending 44 4C (DL) Log Event
   if (pendingLogEvent.summary[0] != '\0') {
-    mqttBuildLogEventJson(pendingLogEvent, jsonBuf, sizeof(jsonBuf));
-    toTelnetClientSendLog(jsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_event, jsonBuf);
+    mqttBuildLogEventJson(pendingLogEvent, mqttJsonBuf, sizeof(mqttJsonBuf));
+    toTelnetClientSendLog(mqttJsonBuf);
+    if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
     memset(&pendingLogEvent, 0, sizeof(PanelLogEvent));
   }
 
   // 2. Drain pending 53 72 (DR) Contact ID Report
   if (pendingCidReport.summary[0] != '\0') {
-    mqttBuildReportEventJson(pendingCidReport, jsonBuf, sizeof(jsonBuf));
-    toTelnetClientSendLog(jsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_event, jsonBuf);
+    mqttBuildReportEventJson(pendingCidReport, mqttJsonBuf, sizeof(mqttJsonBuf));
+    toTelnetClientSendLog(mqttJsonBuf);
+    if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
     memset(&pendingCidReport, 0, sizeof(PanelContactIdReport));
   }
 
   // 3. Hybrid Quick Status: emit immediately on state change, or every 30s as keep-alive
   if (mqttQuickStatusDirty || (now - mqttLastQuickStatusPublishMs >= mqttQuickStatusSendIntervalMs)) {
-    mqttBuildQuickStatusJson(jsonBuf, sizeof(jsonBuf));
-    toTelnetClientSendLog(jsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_status, jsonBuf, true);
+    mqttBuildQuickStatusJson(mqttJsonBuf, sizeof(mqttJsonBuf));
+    toTelnetClientSendLog(mqttJsonBuf);
+    if (mqttReady) mqttClient.publish(topic_alarm_status, mqttJsonBuf, true);
     mqttQuickStatusDirty = false;
     mqttLastQuickStatusPublishMs = now;
   }
 
   // 4. On-demand / Post-Sync Details Snapshot
   if (mqttDetailStatusDirty) {
-    mqttBuildDetailsJson(mqttDetailsJsonBuf, sizeof(mqttDetailsJsonBuf));
-    toTelnetClientSendLog(mqttDetailsJsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_details, mqttDetailsJsonBuf, true);
+    mqttBuildDetailsJson(mqttJsonBuf, sizeof(mqttJsonBuf));
+    toTelnetClientSendLog(mqttJsonBuf);
+    if (mqttReady) mqttClient.publish(topic_alarm_details, mqttJsonBuf, true);
     mqttDetailStatusDirty = false;
   }
 
@@ -1004,45 +1004,40 @@ void panelEngineCheckInboundTraffic(unsigned long now) {
       rxBuffer[rxIndex] = temporaryRxStorage[i];
       rxIndex++;
     }
-    lastByteReceivedTimeMs = now; // Mark the exact microsecond the bus was last electrically active
+    lastByteReceivedTimeMs = now; 
   }
   
-  // 3. Silent Line Timeout Check: Process data if the bus goes completely quiet for 5ms
   if (rxIndex > 0 && (now - lastByteReceivedTimeMs > frameTimeoutMs)) {
     utilLogRawFrame("<-- fromPANEL: ", rxBuffer, rxIndex);
     fromPanelProcessFrame(rxBuffer, rxIndex);
-    rxIndex = 0; // Wipe the pointer index clear immediately for the next hardware frame capture
+    rxIndex = 0; 
   }
 }
 
 
 void panelEngineMaintainInterlock(unsigned long now) {
   if (!waitingForPanelResponse) return;
-  
-  if (currentSystemState == SystemState::BootDiscovery) {
-    if (now - lastFrameSentTimeMs >= discoveryIntervalMs) {
-      waitingForPanelResponse = false;
-      return;
-    }
-  } 
-  if (now - lastFrameSentTimeMs >= lockTimeoutMs) {
+
+  unsigned long timeout = (currentSystemState == SystemState::BootDiscovery) 
+                          ? discoveryIntervalMs 
+                          : lockTimeoutMs;
+
+  if (now - lastFrameSentTimeMs >= timeout) {
     waitingForPanelResponse = false;
   }
-
 }
 
 
-void panelEngineWaitForResponse() {
-  unsigned long waitTimerStart = millis();
-  while (waitingForPanelResponse) {
+void panelEngineWaitForBusIdle() {
+  unsigned long start = millis();
+  while (millis() - start <= busIdleTimeoutMs) {
     yield();
-    unsigned long now = millis();
-    panelEngineCheckInboundTraffic(now); 
-    if (now - waitTimerStart > transmitQueueTimeoutMs) {
-      break; 
-    }
+    panelEngineCheckInboundTraffic(millis());
+    if (!waitingForPanelResponse ) return;   
   }
+  waitingForPanelResponse = false;   
 }
+
 
 
 void panelEngineWaitForAuth() {
@@ -1249,7 +1244,7 @@ void toPanelQueueAuthChallenge() {
   if (currentSystemState != SystemState::AuthenticationRequired) {
     postAuthReturnState = currentSystemState;
   }
-  panelEngineWaitForResponse();
+  panelEngineWaitForBusIdle();
   currentSystemState = SystemState::AuthenticationRequired;
   toPanelSendAuthChallenge();
 
@@ -1398,7 +1393,7 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
     finalFrameSize = utilCalculateFrameSize(txBuffer);
   }
   if (finalFrameSize <= 0) return;
-  panelEngineWaitForResponse();
+  panelEngineWaitForBusIdle();
 
   utilLogRawFrame("--> toPANEL: ", txBuffer, finalFrameSize);
   panelBusSerial.write(txBuffer, finalFrameSize);
@@ -1409,35 +1404,17 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
   lastFrameSentTimeMs = millis();
 }
 
-
-void toPanelSendRawFrame(String hexString) {
-
-  hexString.trim();
-  if (hexString.length() == 0) return;
-
-  byte rawTXBuffer[panelTXBufferSize];
-  int byteCount = 0;
-  
-  int spaceIndex = 0;
-  while (hexString.length() > 0 && byteCount < panelTXBufferSize) {
-    spaceIndex = hexString.indexOf(' ');
-    String byteString = "";
-    
-    if (spaceIndex == -1) {
-      byteString = hexString; // Grab the final byte block
-      hexString = "";
-    } else {
-      byteString = hexString.substring(0, spaceIndex);
-      hexString = hexString.substring(spaceIndex + 1);
-      hexString.trim();
-    }
-    
-    rawTXBuffer[byteCount] = (byte)strtol(byteString.c_str(), NULL, 16);
-    byteCount++;
+void toPanelSendRawFrame(const char* hex) {
+  byte buf[panelTXBufferSize];
+  int n = 0;
+  while (*hex && n < panelTXBufferSize) {
+    char* end;
+    long v = strtol(hex, &end, 16);     // skips leading spaces itself
+    if (end == hex) break;              // not a number: stop
+    buf[n++] = (byte)v;
+    hex = end;
   }
-  if (byteCount > 0) {
-    toPanelSendData(rawTXBuffer, byteCount);
-  }
+  if (n > 0) toPanelSendData(buf, n);
 }
 
 // ============================================================================
@@ -1597,6 +1574,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
       
     case PanelResponseType::ReportsEmpty:{
+      waitingForPanelResponse = false;
       break;
     }
 
@@ -1623,6 +1601,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
 
     case PanelResponseType::Normal:{
+      waitingForPanelResponse = false;
       break;
     }
 
@@ -1658,6 +1637,15 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
 
     case PanelResponseType::AuthSuccess:{
+
+      if (currentSystemState == SystemState::AuthenticationRequired) {
+        // toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to previous state.");
+        currentSystemState = postAuthReturnState;
+        waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
+      }
+
+
+
       if (currentSystemState == SystemState::InitialAuth) {
         // Step forward into the structural database download state!
         currentSystemState = SystemState::SyncDirectory;
@@ -1667,20 +1655,13 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
 
-      if (currentSystemState == SystemState::AuthenticationRequired) {
-        // toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to previous state.");
-        currentSystemState = postAuthReturnState;
-        waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
-        break;
 
-      }
       break;
     }
       
     case PanelResponseType::AuthRejected:{
-      // FAIL-SAFE PATH: A serious authentication failure has occurred!
       currentSystemState = SystemState::AuthenticationFailed;
-      waitingForPanelResponse = true; // Permanently FREEZE the transmitter gate
+      waitingForPanelResponse = true;
       
       toTelnetClientSendLog("CRITICAL ERROR: PANEL REJECTED SECURITY TOKENS!");
       toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
@@ -1696,7 +1677,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
     case PanelResponseType::UnknownRejection:{
       currentSystemState = SystemState::AuthenticationFailed;
-      waitingForPanelResponse = true; // Permanently FREEZE the transmitter gate
+      waitingForPanelResponse = true;
       
       toTelnetClientSendLog("CRITICAL ERROR: UNKNOWN PANEL REJECTION!");
       toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
@@ -1721,7 +1702,6 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
     return PanelResponseType::Invalid;
   }
   
-  // 2. Local evaluation variables matched to updated namespace offsets
   byte msgType     = incomingBuffer[PanelRxProtocol::Common::MsgTypeOffset];
   byte commandType = incomingBuffer[PanelRxProtocol::Common::CommandTypeOffset];
   byte commandCode = incomingBuffer[PanelRxProtocol::Common::CommandCodeOffset];
@@ -1743,7 +1723,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   }
 
 
-  // CORRECTED CONFIGURATION STEP: Match 'R' + 'D' + 's' -> Panel Settings Directory Page
+  //  Match 'R' + 'D' + 's' -> Panel Settings Directory Page
   if (msgType == PanelRxProtocol::DiscoverStayProfilesFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverStayProfilesFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverStayProfilesFrame::CommandCode) {
@@ -1751,7 +1731,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   }
 
 
-  // CORRECTED CONFIGURATION STEP: Match 'R' + 'D' + 'Z' -> Panel Zone Names Text Directory Page
+  // Match 'R' + 'D' + 'Z' -> Panel Zone Names Text Directory Page
   if (msgType == PanelRxProtocol::DiscoverZonesFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverZonesFrame::CommandType && 
       commandCode == PanelRxProtocol::DiscoverZonesFrame::CommandCode) {
@@ -1803,7 +1783,7 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
     
     if (payLoadLength > PanelRxProtocol::DiscoverLogFrame::EmptyLength) {
 
-      return PanelResponseType::AlertEvent; // Contains live event data!
+      return PanelResponseType::AlertEvent; // Contains live event data
     } 
     
     return PanelResponseType::MalformedFrame;
@@ -2578,10 +2558,12 @@ void utilFinaliseFrame(byte* frame) {
 
 
 
-  String errorMsg = "CRITICAL: Rejected outbound frame finalisation! Unknown command frame layout. Header: [";
-  errorMsg += String(msgType, HEX) + " " + String(commandType, HEX) + " " + String(commandCode, HEX) + "]";
-    // Fire the warning notification straight out to your web client terminal interface
-  toTelnetClientSendLog("BOOT ENGINE: " + errorMsg);
+  char msg[160];
+  snprintf(msg, sizeof(msg),
+          "BOOT ENGINE: CRITICAL: Rejected outbound frame finalisation! "
+          "Unknown command frame layout. Header: [%02X %02X %02X]",
+          msgType, commandType, commandCode);
+  toTelnetClientSendLog(msg);
 
 
   return;
@@ -3566,8 +3548,8 @@ long utilCalculatePanelClockDriftSeconds(PanelDateTime panelTime) {
 
   struct tm panelTm = *timeStructure; 
   
-  panelTm.tm_year = (2000 + panelTime.year) - 1900; // tm_year tracks years elapsed since 1900
-  panelTm.tm_mon  = panelTime.month - 1;            // tm_mon is 0-indexed (0 = Jan)
+  panelTm.tm_year = (2000 + panelTime.year) - 1900;
+  panelTm.tm_mon  = panelTime.month - 1;
   panelTm.tm_mday = panelTime.day;
   panelTm.tm_hour = panelTime.hour;
   panelTm.tm_min  = panelTime.minute;
@@ -3582,28 +3564,15 @@ long utilCalculatePanelClockDriftSeconds(PanelDateTime panelTime) {
 }
 
 
-void utilLogRawFrame(const String& direction, const byte* frame, int frameSize) {
-  if (frame == NULL || frameSize <= 0 || !telnetClient || !telnetClient.connected()) {
-    return;
-  }
+void utilLogRawFrame(const char* direction, const byte* frame, int frameSize) {
+  if (frame == NULL || frameSize <= 0 || telnetQuietMode || !telnetActive()) return;
 
-  if (telnetQuietMode) {
-    return;
+  char line[160];
+  int n = snprintf(line, sizeof(line), "%s", direction);
+  for (int i = 0; i < frameSize && n < (int)sizeof(line) - 4; i++) {
+    n += snprintf(line + n, sizeof(line) - n, "%02X ", frame[i]);
   }
-
-
-  String hexLog = direction; 
-  
-  for (int i = 0; i < frameSize; i++) {
-    if (frame[i] < 0x10) {
-      hexLog += "0"; 
-    }
-    hexLog += String(frame[i], HEX) + " ";
-  }
-  
-  hexLog.toUpperCase();
-  
-  toTelnetClientSendLog(hexLog);
+  toTelnetClientSendLog(line);
 }
 
 // ============================================================================
@@ -3667,7 +3636,7 @@ void fromTelnetProcessCommands() {
       return;
     }
     toTelnetClientSendLog("fromTELNET: Queueing raw frame...");
-    toPanelSendRawFrame(String(hexPayload));
+    toPanelSendRawFrame(String(hexPayload).c_str());
     return;
   }
 
@@ -3747,6 +3716,12 @@ void fromTelnetProcessCommands() {
     return;
   }
 
+  if (strcmp(cmd, "mem") == 0 || strcmp(cmd, "memory") == 0) {
+    toTelnetPrintMemory();
+    return;
+  }
+
+
   if (strcmp(cmd, "debug") == 0) {
     if (argc < 2) {
       toTelnetClientSendLog("Error: Usage 'debug <on | off>'");
@@ -3790,13 +3765,13 @@ void fromTelnetProcessCommands() {
 }
 
 
-void toTelnetClientSendLog(const String& coreMessage) {
-  if (!telnetClient || !telnetClient.connected()) {
-    return;
-  }
+bool telnetActive() {
+  return telnetClient && telnetClient.connected();
+}
 
-  // Print a tight log row using fast native appends (No heavy double \r\n padding)
-  telnetClient.println(coreMessage);
+void toTelnetClientSendLog(const char* msg) {
+  if (!telnetActive()) return;
+  telnetClient.println(msg);
 }
 
 
@@ -3989,6 +3964,34 @@ void toTelnetPrintProfiles() {
              prof, (pos > 0) ? zonesStr : "none");
     toTelnetClientSendLog(line);
   }
+}
+
+
+void toTelnetPrintMemory() {
+  uint32_t freeHeap   = ESP.getFreeHeap();
+  uint32_t maxBlock   = ESP.getMaxFreeBlockSize();
+  uint8_t  fragPct    = ESP.getHeapFragmentation();
+  uint32_t freeStack  = ESP.getFreeContStack(); // Out of 4096 bytes total stack
+
+  // Approximate total usable user heap on ESP8266 (~48 KB = 49152 bytes)
+  constexpr uint32_t approxTotalHeap = 49152;
+  uint8_t heapUsedPct  = (freeHeap < approxTotalHeap) ? (((approxTotalHeap - freeHeap) * 100) / approxTotalHeap) : 0;
+  uint8_t stackUsedPct = (freeStack < 4096) ? (((4096 - freeStack) * 100) / 4096) : 0;
+
+  char line[128];
+  toTelnetClientSendLog("--- ESP8266 MEMORY & STACK ---");
+
+  snprintf(line, sizeof(line), "Heap:  %u B free (~%u%% used) | Max Block: %u B | Frag: %u%%",
+           freeHeap, heapUsedPct, maxBlock, fragPct);
+  toTelnetClientSendLog(line);
+
+  snprintf(line, sizeof(line), "Stack: %u B free / 4096 B (%u%% used)",
+           freeStack, stackUsedPct);
+  toTelnetClientSendLog(line);
+
+  snprintf(line, sizeof(line), "Flash: %u B sketch used / %u B free | CPU: %u MHz | Uptime: %lu s",
+           ESP.getSketchSize(), ESP.getFreeSketchSpace(), ESP.getCpuFreqMHz(), millis() / 1000);
+  toTelnetClientSendLog(line);
 }
 
 
