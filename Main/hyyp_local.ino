@@ -2065,7 +2065,10 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       outEvent.stayProfileNumber = profNum;
 
       if (partNum >= 1 && partNum <= 8) {
-        currentPanelStatus.partitions[partNum].activeStayProfile = profNum;
+        if (currentPanelStatus.partitions[partNum].activeStayProfile != profNum) {
+          currentPanelStatus.partitions[partNum].activeStayProfile = profNum;
+          mqttQuickStatusDirty = true;
+        }
       }
 
       snprintf(outEvent.summary, sizeof(outEvent.summary),
@@ -3559,12 +3562,13 @@ void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSiz
            "{\"name\":\"Partition %d Status\",\"uniq_id\":\"%s\","
            "\"stat_t\":\"%s\","
            "\"val_tpl\":\"{%% set p = (value_json.partitions | selectattr('id', 'equalto', %d) | list | first | default({'state':'disarmed','profile':0})) %%}"
-           "{{ 'armed_stay_' ~ p.profile if p.state == 'armed_stay' else p.state }}\","
+           "{{ 'armed_stay_' ~ p.profile if (p.state == 'armed_stay' and p.profile > 0) else p.state }}\","
            "\"icon\":\"mdi:shield-check-outline\",\"avty_t\":\"%s\",%s}",
            partNum, uniqId,
            topic_alarm_status, partNum,
            topic_alarm_avail, devJson);
 }
+
 
 
 void mqttProcessHassDiscovery() {
