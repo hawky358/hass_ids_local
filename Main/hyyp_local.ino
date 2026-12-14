@@ -3626,6 +3626,24 @@ void mqttBuildHassTroubleSensorConfig(const char* name, const char* objId, const
 }
 
 
+void mqttBuildHassRecreateEntitiesConfig(char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char devJson[160];
+
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "recreate_entities");
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Recreate Entities\",\"uniq_id\":\"%s\","
+           "\"cmd_t\":\"%s\",\"pl_prs\":\"resync\","
+           "\"icon\":\"mdi:auto-fix\",\"ent_cat\":\"config\","
+           "\"avty_t\":\"%s\",%s}",
+           uniqId,
+           topic_alarm_commands,
+           topic_alarm_avail, devJson);
+}
+
+
 void mqttProcessHassDiscovery() {
   if (!mqttHassDiscoveryDirty || !mqttClient.connected()) {
     return;
@@ -3750,6 +3768,15 @@ void mqttProcessHassDiscovery() {
   }
 
 
+  // Step 74: Configuration utility button (Recreate Entities -> resync)
+  if (mqttHassDiscoveryStep == 74) {
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", "recreate_entities");
+    mqttBuildHassRecreateEntitiesConfig(cfgBuf, sizeof(cfgBuf));
+    mqttClient.publish(topicBuf, cfgBuf, true);
+
+    mqttHassDiscoveryStep++;
+    return;
+  }
 
 
 
