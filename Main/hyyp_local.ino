@@ -3608,6 +3608,24 @@ void mqttBuildHassArmAwayButtonConfig(int partNum, char* outBuf, size_t bufSize)
 }
 
 
+void mqttBuildHassTroubleSensorConfig(const char* name, const char* objId, const char* jsonKey, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char devJson[160];
+
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"%s\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ 'ON' if value_json.trouble.%s else 'OFF' }}\","
+           "\"dev_cla\":\"problem\",\"ent_cat\":\"diagnostic\","
+           "\"avty_t\":\"%s\",%s}",
+           name, uniqId,
+           topic_alarm_status, jsonKey,
+           topic_alarm_avail, devJson);
+}
+
+
 void mqttProcessHassDiscovery() {
   if (!mqttHassDiscoveryDirty || !mqttClient.connected()) {
     return;
@@ -3709,6 +3727,27 @@ void mqttProcessHassDiscovery() {
   }
 
 
+  // Step 73: System Trouble binary_sensors (AC, Battery, Siren, Tamper)
+  if (mqttHassDiscoveryStep == 73) {
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_ac");
+    mqttBuildHassTroubleSensorConfig("AC Trouble", "tr_ac", "ac", cfgBuf, sizeof(cfgBuf));
+    mqttClient.publish(topicBuf, cfgBuf, true);
+
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_battery");
+    mqttBuildHassTroubleSensorConfig("Battery Trouble", "tr_battery", "battery", cfgBuf, sizeof(cfgBuf));
+    mqttClient.publish(topicBuf, cfgBuf, true);
+
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_siren");
+    mqttBuildHassTroubleSensorConfig("Siren Trouble", "tr_siren", "siren", cfgBuf, sizeof(cfgBuf));
+    mqttClient.publish(topicBuf, cfgBuf, true);
+
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_tamper");
+    mqttBuildHassTroubleSensorConfig("Tamper Trouble", "tr_tamper", "tamper", cfgBuf, sizeof(cfgBuf));
+    mqttClient.publish(topicBuf, cfgBuf, true);
+
+    mqttHassDiscoveryStep++;
+    return;
+  }
 
 
 
