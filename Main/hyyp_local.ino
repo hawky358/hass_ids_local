@@ -3570,6 +3570,43 @@ void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSiz
 }
 
 
+void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char devJson[160];
+
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "last_event");
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Last Event\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.msg }}\","
+           "\"json_attr_t\":\"%s\","
+           "\"icon\":\"mdi:bell-ring-outline\",\"avty_t\":\"%s\",%s}",
+           uniqId,
+           topic_alarm_event,
+           topic_alarm_event,
+           topic_alarm_avail, devJson);
+}
+
+
+void mqttBuildHassArmAwayButtonConfig(int partNum, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[24];
+  char devJson[160];
+
+  snprintf(objId, sizeof(objId), "p%d_arm_away", partNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Partition %d Arm Away\",\"uniq_id\":\"%s\","
+           "\"cmd_t\":\"%s\",\"pl_prs\":\"arm %d\","
+           "\"icon\":\"mdi:shield-lock\",\"avty_t\":\"%s\",%s}",
+           partNum, uniqId,
+           topic_alarm_commands, partNum,
+           topic_alarm_avail, devJson);
+}
+
 
 void mqttProcessHassDiscovery() {
   if (!mqttHassDiscoveryDirty || !mqttClient.connected()) {
@@ -3601,6 +3638,11 @@ void mqttProcessHassDiscovery() {
       mqttBuildHassPartitionConfig(p, cfgBuf, sizeof(cfgBuf));
       mqttClient.publish(topicBuf, cfgBuf, true);
 
+      snprintf(objId, sizeof(objId), "p%d_arm_away", p);
+      mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
+      mqttBuildHassArmAwayButtonConfig(p, cfgBuf, sizeof(cfgBuf));
+      mqttClient.publish(topicBuf, cfgBuf, true);
+
       for (int prof = 1; prof <= 4; prof++) {
         snprintf(objId, sizeof(objId), "p%d_stay%d", p, prof);
         mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
@@ -3620,6 +3662,7 @@ void mqttProcessHassDiscovery() {
     } else {
       mqttClient.publish(topicBuf, "", true);
     }
+
 
 
 
@@ -3654,6 +3697,24 @@ void mqttProcessHassDiscovery() {
     mqttHassDiscoveryStep++;
     return;
   }
+
+  // Step 72: Global Push Info / Last Event sensor (DL & DR)
+  if (mqttHassDiscoveryStep == 72) {
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", "last_event");
+    mqttBuildHassLastEventConfig(cfgBuf, sizeof(cfgBuf));
+    mqttClient.publish(topicBuf, cfgBuf, true);
+
+    mqttHassDiscoveryStep++;
+    return;
+  }
+
+
+
+
+
+
+
+
 
   // Done
   mqttHassDiscoveryDirty = false;
