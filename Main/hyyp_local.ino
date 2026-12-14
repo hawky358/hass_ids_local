@@ -731,6 +731,8 @@ void initMqttService() {
   mqttClient.setServer(mqtt_server, mqtt_port);
   mqttClient.setBufferSize(mqttClientBufferSize);
   mqttClient.setCallback(mqttOnMessageReceived);
+  mqttClient.setSocketTimeout(2);
+  espClient.setTimeout(1500);
 }
 
 
@@ -746,7 +748,7 @@ void panelEngineStateMachine(unsigned long now) {
 
     case SystemState::InitialAuth:
       if (waitingForPanelResponse) return;
-      toPanelSendAuthChallenge();
+      toPanelQueueAuthChallenge();
       break;
 
     case SystemState::SyncDirectory:
@@ -874,7 +876,7 @@ void panelEngineHandleZoneSync() {
   if (waitingForPanelResponse) return;
 
   if (zoneSyncNeedsAuthNext) {
-    toPanelSendAuthChallenge();
+    toPanelQueueAuthChallenge();
     zoneSyncNeedsAuthNext = false; 
     return;
   } 
@@ -1047,7 +1049,7 @@ void panelEngineWaitForAuth() {
     unsigned long now = millis();
     panelEngineCheckInboundTraffic(now); 
     if (now - waitTimerStart > authTimeoutMs) {
-      currentSystemState = SystemState::Heartbeat;
+      currentSystemState = postAuthReturnState;
       break; 
     }
   }
@@ -1239,7 +1241,7 @@ void toPanelSendTimeUpdate() {
 
 
 void toPanelQueueAuthChallenge() {
-  // toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to SystemState::AuthenticationRequired.");
+  toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to SystemState::AuthenticationRequired.");
 
   if (currentSystemState != SystemState::AuthenticationRequired) {
     postAuthReturnState = currentSystemState;
@@ -1443,8 +1445,10 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
  void fromPanelProcessFrame(const byte* buffer, int length) {
   // Decode the incoming response using our updated token parser
+  waitingForPanelResponse = false; 
+
   PanelResponseType responseType = fromPanelDecodeResponse(buffer, length);
-  
+
   switch (responseType) {
 
     case PanelResponseType::DiscoverInit: {
@@ -1454,8 +1458,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
       fromPanelParseDiscoveryResponse(buffer, length);
       currentSystemState = SystemState::InitialAuth;      
-      waitingForPanelResponse = false; 
-      
+             
       toTelnetClientSendLog("fromPANEL: 18-byte 'Di' hardware profile frame ingested successfully!");
       toTelnetClientSendLog("fromPANEL: State promoted -> SystemState::InitialAuth. Engine unlocked.");
       break;
@@ -1468,22 +1471,16 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
 
-      // 1. Parse and store the 8x8 zone allocation bitmask directly into currentPanelStatus.partitions
       fromPanelParseDiscoverPartitions(buffer, length, syncBlockPageIndex);
       
-      // 2. Synchronous Page Advancement Ladder
       if (syncBlockPageIndex < (PanelTxProtocol::DiscoverPartitionsFrame::PartitionCount - 1)) {
-        syncBlockPageIndex++; // Step forward to request the next index configuration page
+        syncBlockPageIndex++;
       } else {
-        directoryPageSyncComplete = true; // Flag phase completion on the next manager pass
+        directoryPageSyncComplete = true;
       }
 
-      // 3. Release transmission lock flag to trigger the next outbound lane pass
-      waitingForPanelResponse = false; 
       break;
     }
-
-
 
 
     case PanelResponseType::StayProfileData: {
@@ -1493,15 +1490,11 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
       fromPanelParseStayProfiles(buffer, length, syncBlockPageIndex);
 
-      // 1. Flat Sequential Advancement Ladder (Cycles from 0x00 up to 0x03)
       if (syncBlockPageIndex < (PanelTxProtocol::DiscoverStayProfilesFrame::StayProfileCount - 1)) {
-        syncBlockPageIndex++; // Step forward to request the next settings index page next turn
+        syncBlockPageIndex++;
       } else {
-        settingsPageSyncComplete = true; // All 4 pages loaded, flag completion for the next manager turn
+        settingsPageSyncComplete = true;
       }
-
-      // 2. Release transmission lock flag to trigger the next outbound lane pass
-      waitingForPanelResponse = false; 
       break;
     }
 
@@ -1524,9 +1517,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         mqttDetailStatusDirty = true;
 
       }
-
-      // 3. Release transmission lock flag to trigger the next outbound lane pass
-      waitingForPanelResponse = false; 
       break;
     }
 
@@ -1546,7 +1536,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       }
       currentSystemState = SystemState::Heartbeat;
       postAuthReturnState = currentSystemState;
-      waitingForPanelResponse = false;
       break;
     }
 
@@ -1556,7 +1545,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
       fromPanelParseDiscoverPanelStatus(buffer, length);
-      waitingForPanelResponse = false;
       break;
     }
 
@@ -1567,14 +1555,12 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
       fromPanelParseDateResponse(buffer, length, currentPanelStatus.panelClock);
-      waitingForPanelResponse = false;
       break;
     }
 
 
       
     case PanelResponseType::ReportsEmpty:{
-      waitingForPanelResponse = false;
       break;
     }
 
@@ -1594,14 +1580,12 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       }
 
       currentSystemState = SystemState::AcknowledgeReport;
-      waitingForPanelResponse = false;
       break;
     }
 
 
 
     case PanelResponseType::Normal:{
-      waitingForPanelResponse = false;
       break;
     }
 
@@ -1610,7 +1594,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
       fromPanelParseZoneStatus(buffer, length);
-      waitingForPanelResponse = false;
       break;
     }
 
@@ -1631,37 +1614,30 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       }
 
       currentSystemState = SystemState::AcknowledgeLog;
-      waitingForPanelResponse = false;
       break;
     }
 
 
     case PanelResponseType::AuthSuccess:{
 
-      if (currentSystemState == SystemState::AuthenticationRequired) {
-        // toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to previous state.");
-        currentSystemState = postAuthReturnState;
-        waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
+      if (currentSystemState != SystemState::AuthenticationRequired) {
+        break;
       }
 
-
+      currentSystemState = postAuthReturnState;
 
       if (currentSystemState == SystemState::InitialAuth) {
         // Step forward into the structural database download state!
         currentSystemState = SystemState::SyncDirectory;
-        waitingForPanelResponse = false; // Clear the gate so the next manager loop can poll 'Dp'
-        
         toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to SystemState::SyncDirectory.");
         break;
       }
-
-
+      toTelnetClientSendLog("BOOT ENGINE: Auth approved..");
       break;
     }
       
     case PanelResponseType::AuthRejected:{
       currentSystemState = SystemState::AuthenticationFailed;
-      waitingForPanelResponse = true;
       
       toTelnetClientSendLog("CRITICAL ERROR: PANEL REJECTED SECURITY TOKENS!");
       toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
@@ -1671,13 +1647,11 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
     case PanelResponseType::LogCleared:{
       currentSystemState = SystemState::Heartbeat;
-      waitingForPanelResponse = false; 
       break;
     }
 
     case PanelResponseType::UnknownRejection:{
       currentSystemState = SystemState::AuthenticationFailed;
-      waitingForPanelResponse = true;
       
       toTelnetClientSendLog("CRITICAL ERROR: UNKNOWN PANEL REJECTION!");
       toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
@@ -1685,7 +1659,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
     }
 
     case PanelResponseType::Invalid:{
-      waitingForPanelResponse = false; 
       break;
     }
        
@@ -2510,27 +2483,28 @@ void utilFinaliseFrame(byte* frame) {
   }
 
 
-  // Match Write Type 'W' (0x57) + 'A' (0x41) + ('A'|'B' | 'O') -> Arm or Bypass Write Update
-  if (msgType == 0x57 && commandType == 0x41 && (commandCode == 0x41 || commandCode == 0x42 || commandCode == 0x4F)) {
-    // Routes safely to your specialized verification finalizer stub!
-    utilGenerateChecksumSWA(frame); 
-    return;
-  }
-
 
     // Match Write Type 'W' + 'A' + ('A'|'B' | 'O') -> Arm or Bypass Write Update
   if (msgType == PanelTxProtocol::ArmCommandFrame::MsgType &&
       commandType == PanelTxProtocol::ArmCommandFrame::CommandType &&
-     (commandCode == PanelTxProtocol::ArmCommandFrame::CommandCode || 
-      commandCode == PanelTxProtocol::BypassCommandFrame::CommandCode || 
-      commandCode == 0x4F)) { // TODO: Map the missing 'AO' (Output/PGM Activation) namespace layout rules here! Build a namespace for PGM output
+      commandCode == PanelTxProtocol::ArmCommandFrame::CommandCode) {
+    utilGenerateChecksumSWA(frame); 
+    return;
+  }
+
+
+  if (msgType == PanelTxProtocol::BypassCommandFrame::MsgType &&
+      commandType == PanelTxProtocol::BypassCommandFrame::CommandType &&
+      commandCode == PanelTxProtocol::BypassCommandFrame::CommandCode) { 
 
     utilGenerateChecksumSWA(frame); 
     return;
   }
 
 
-  // Match 'R' (0x52) + 'D' (0x44) + 'u' (0x75) -> Variable Length User Command Text
+// TODO: Map the missing 'AO' (Output/PGM Activation) namespace layout rules here! Build a namespace for PGM output
+
+  // Match 'R' (0x52) + 'D' (0x44) + 'u' (0x75) -> Variable Length User Command Text What is this?? 
   if (msgType == 0x52 && commandType == 0x44 && commandCode == 0x75) {
     utilGenerateChecksumSRDu(frame);
     return;
@@ -2599,7 +2573,7 @@ void utilGenerateChecksumSWA(byte* frame) { //🚨🚨🚨🚨🚨 This function
   byte val = (byte)((totalSum - 0x51) & 0xFF);
 
   int payloadScore = 0;
-  int scoreLen     = payloadLenWithCmds; // 10
+  int scoreLen     = payloadLenWithCmds; 
   
   for (int i = 0; i < scoreLen; i++) {
     byte b     = frame[PanelTxProtocol::Common::CommandTypeOffset + i]; 
@@ -3166,22 +3140,22 @@ void mqttMaintainConnection(unsigned long now) {
     return;
   }
 
+  static unsigned long retryDelayMs = mqttReconnectIntervalMs;
+
   if (!mqttClient.connected()) {
-    if (now - mqttLastReconnectAttemptMs >= mqttReconnectIntervalMs) {
-      mqttLastReconnectAttemptMs = now;
+    if (now - mqttLastReconnectAttemptMs >= retryDelayMs) {
+      unsigned long t0 = millis();
+      bool ok = mqttClient.connect(otaName, mqtt_user, mqtt_password,
+                                  topic_alarm_avail, 0, true, "offline");
+      mqttLastReconnectAttemptMs = millis();
 
-      if (mqttClient.connect(otaName, mqtt_user, mqtt_password,
-                             topic_alarm_avail, 0, true, "offline")) {
-        toTelnetClientSendLog("MQTT: Connected to broker.");
-        mqttClient.publish(topic_alarm_avail, "online", true);
-        mqttClient.subscribe(topic_alarm_commands);
-
-        // Push fresh status & details immediately on reconnect
-        mqttQuickStatusDirty = true;
-        mqttDetailStatusDirty     = true;
+      if (ok) {
+        retryDelayMs = mqttReconnectIntervalMs;
       } else {
-        char errBuf[64];
-        snprintf(errBuf, sizeof(errBuf), "MQTT: Connect failed (rc=%d), retrying in 5s...", mqttClient.state());
+        retryDelayMs = min(retryDelayMs * 2, 60000UL); 
+        char errBuf[80];
+        snprintf(errBuf, sizeof(errBuf), "MQTT: Connect failed (rc=%d, %lu ms), retry in %lus",
+                mqttClient.state(), millis() - t0, retryDelayMs / 1000);
         toTelnetClientSendLog(errBuf);
       }
     }
@@ -3211,6 +3185,7 @@ void mqttOnMessageReceived(char* topic, byte* payload, unsigned int length) {
   }
 
   char logBuf[160];
+  snprintf(logBuf, sizeof(logBuf), "fromMQTT: Executed '%s'", cmdBuf);
   if (systemProcessCommand(cmdBuf)) {
     snprintf(logBuf, sizeof(logBuf), "fromMQTT: Executed '%s'", cmdBuf);
   } else {
@@ -3712,7 +3687,7 @@ void fromTelnetProcessCommands() {
 
   if (strcmp(cmd, "auth") == 0) {
     toTelnetClientSendLog("fromTELNET: Queueing auth challenge...");
-    toPanelSendAuthChallenge();
+    toPanelQueueAuthChallenge();
     return;
   }
 
