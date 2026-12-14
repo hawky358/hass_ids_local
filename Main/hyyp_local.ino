@@ -1241,7 +1241,7 @@ void toPanelSendTimeUpdate() {
 
 
 void toPanelQueueAuthChallenge() {
-  toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to SystemState::AuthenticationRequired.");
+  // toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to SystemState::AuthenticationRequired.");
 
   if (currentSystemState != SystemState::AuthenticationRequired) {
     postAuthReturnState = currentSystemState;
@@ -1445,7 +1445,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
  void fromPanelProcessFrame(const byte* buffer, int length) {
   // Decode the incoming response using our updated token parser
-  waitingForPanelResponse = false; 
+   
 
   PanelResponseType responseType = fromPanelDecodeResponse(buffer, length);
 
@@ -1629,10 +1629,10 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       if (currentSystemState == SystemState::InitialAuth) {
         // Step forward into the structural database download state!
         currentSystemState = SystemState::SyncDirectory;
-        toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to SystemState::SyncDirectory.");
+        // toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to SystemState::SyncDirectory.");
         break;
       }
-      toTelnetClientSendLog("BOOT ENGINE: Auth approved..");
+        // toTelnetClientSendLog("BOOT ENGINE: Auth approved..");
       break;
     }
       
@@ -3139,11 +3139,15 @@ void mqttMaintainConnection(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED) {
     return;
   }
+  if (!mqttEnabled) {
+    return;
+  }
 
   static unsigned long retryDelayMs = mqttReconnectIntervalMs;
 
   if (!mqttClient.connected()) {
     if (now - mqttLastReconnectAttemptMs >= retryDelayMs) {
+      panelEngineWaitForBusIdle();
       unsigned long t0 = millis();
       bool ok = mqttClient.connect(otaName, mqtt_user, mqtt_password,
                                   topic_alarm_avail, 0, true, "offline");
@@ -3151,6 +3155,13 @@ void mqttMaintainConnection(unsigned long now) {
 
       if (ok) {
         retryDelayMs = mqttReconnectIntervalMs;
+        toTelnetClientSendLog("MQTT: Connected to broker.");
+        mqttClient.publish(topic_alarm_avail, "online", true);
+        mqttClient.subscribe(topic_alarm_commands);
+
+        // Push fresh status & details immediately on reconnect
+        mqttQuickStatusDirty      = true;
+        mqttDetailStatusDirty     = true;
       } else {
         retryDelayMs = min(retryDelayMs * 2, 60000UL); 
         char errBuf[80];
@@ -4001,4 +4012,28 @@ void utilCliFormatPanelTime(char* outBuf, size_t bufSize) {
   }
 
   snprintf(outBuf, bufSize, "%s %s", datePart, timePart);
+}
+
+
+void utilLogSystemState() {
+  const char* stateName = "UnknownState";
+
+  switch (currentSystemState) {
+    case SystemState::BootDiscovery:          stateName = "BootDiscovery";          break;
+    case SystemState::InitialAuth:            stateName = "InitialAuth";            break;
+    case SystemState::SyncDirectory:          stateName = "SyncDirectory";          break;
+    case SystemState::SyncSettings:           stateName = "SyncSettings";           break;
+    case SystemState::SyncZones:              stateName = "SyncZones";              break;
+    case SystemState::Heartbeat:              stateName = "Heartbeat";              break;
+    case SystemState::AcknowledgeLog:         stateName = "AcknowledgeLog";         break;
+    case SystemState::AcknowledgeReport:      stateName = "AcknowledgeReport";      break;
+    case SystemState::AuthenticationFailed:   stateName = "AuthenticationFailed";   break;
+    case SystemState::AuthenticationRequired: stateName = "AuthenticationRequired"; break;
+    case SystemState::DebugMode:              stateName = "DebugMode";              break;
+    case SystemState::SyncTime:               stateName = "SyncTime";               break;
+  }
+
+  char logBuf[64];
+  snprintf(logBuf, sizeof(logBuf), "System State: %s", stateName);
+  toTelnetClientSendLog(logBuf);
 }

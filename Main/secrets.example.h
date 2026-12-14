@@ -10,6 +10,7 @@ constexpr char wifi_ssid[]      = "<YOUR SSID HERE>";
 constexpr char wifi_password[]  = "<YOUR WIFI PASSWORD HERE>";
 constexpr char armPin[]         = "<YOUR PIN HERE>";
 
+constexpr bool mqttEnabled      = true;
 constexpr char mqtt_server[]    = "192.168.0.x";
 constexpr uint16_t mqtt_port    = 1883;
 constexpr char mqtt_user[]      = "your_mqtt_username";
