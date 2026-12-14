@@ -8,6 +8,7 @@
 #include "secrets.h"
 #include "board_compat.h"
 
+#define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
@@ -642,12 +643,10 @@ PanelPendingAction pendingAction;
 // ----------------------------------------------------------------------------
 
 constexpr char otaName[] = "HYYP_Local";
-constexpr uint16_t telnetPort = 23;
-bool telnetQuietMode = false;
 WiFiClient espClient;           
 PubSubClient mqttClient(espClient); 
-WiFiServer telnetServer(telnetPort);
-WiFiClient telnetClient;
+bool telnetQuietMode = false;
+
 
 constexpr char topic_alarm_status[]   = "ids/alarm/alarm_status";
 constexpr char topic_alarm_details[]  = "ids/alarm/alarm_details";
@@ -742,10 +741,6 @@ void initOTAService() {
 }
 
 
-void initTelnetServer() {
-  telnetServer.begin();
-  telnetServer.setNoDelay(true); 
-}
 
 
 void initPanelBusSerial() {
@@ -3264,30 +3259,6 @@ void mqttProcessHassDiscovery() {
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ============================================================================
 //  10. GENERAL & TIME UTILITIES
 // ============================================================================
@@ -3454,6 +3425,22 @@ void utilLogRawFrame(const char* direction, const byte* frame, int frameSize) {
 // ============================================================================
 //  11. TELNET SERVER & DIAGNOSTIC CLI
 // ============================================================================
+
+#ifdef DEBUG_MODE
+
+
+constexpr uint16_t telnetPort = 23;
+WiFiServer telnetServer(telnetPort);
+WiFiClient telnetClient;
+
+
+void initTelnetServer() {
+  telnetQuietMode = false;
+  telnetServer.begin();
+  telnetServer.setNoDelay(true); 
+}
+
+
 
 void utilMaintainTelnetServer() {
   // 1. Guard Gate: Only run if a new client is actively knocking on the network door
@@ -3921,3 +3908,19 @@ void utilLogSystemState() {
   snprintf(logBuf, sizeof(logBuf), "System State: %s", stateName);
   toTelnetClientSendLog(logBuf);
 }
+
+
+
+
+#else
+
+
+  inline void initTelnetServer() {}
+  inline void utilMaintainTelnetServer() {}
+  inline void fromTelnetProcessCommands() {}
+  inline void toTelnetClientSendLog(const char* msg) { (void)msg; }
+  inline bool telnetActive() { return false; }
+
+
+
+#endif
