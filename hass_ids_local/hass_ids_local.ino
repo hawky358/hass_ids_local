@@ -926,37 +926,37 @@ void panelEngineHandleZoneSync() {
 void panelEngineHandleHeartbeat(unsigned long now) {
   if (waitingForPanelResponse) return;
 
-  if (now - lastHeartbeatTimeMs >= heartbeatIntervalMs) {
-    lastHeartbeatTimeMs = now;
+  if (now - lastHeartbeatTimeMs < heartbeatIntervalMs) return;
 
-    HeartbeatStep currentStep = nextHeartbeatStep;
-    nextHeartbeatStep = static_cast<HeartbeatStep>(
-    (static_cast<int>(nextHeartbeatStep) + 1) % static_cast<int>(HeartbeatStep::WrapAround)
-    );
+  lastHeartbeatTimeMs = now;
+  HeartbeatStep currentStep = nextHeartbeatStep;
+  nextHeartbeatStep = static_cast<HeartbeatStep>(
+  (static_cast<int>(nextHeartbeatStep) + 1) % static_cast<int>(HeartbeatStep::WrapAround)
+  );
 
 
-    switch (currentStep) {
-      case HeartbeatStep::DiscoverLog:
-        toPanelSendDiscoverLog();
-        break;
+  switch (currentStep) {
+    case HeartbeatStep::DiscoverLog:
+      toPanelSendDiscoverLog();
+      break;
 
-      case HeartbeatStep::DiscoverReports:
-        toPanelSendDiscoverReports();
-        break;
+    case HeartbeatStep::DiscoverReports:
+      toPanelSendDiscoverReports();
+      break;
 
-      case HeartbeatStep::DiscoverPanelStatus:
-        toPanelSendDiscoverPanelStatus();
-        break;
+    case HeartbeatStep::DiscoverPanelStatus:
+      toPanelSendDiscoverPanelStatus();
+      break;
 
-      case HeartbeatStep::DiscoverZoneStatus:
-        toPanelSendDiscoverZoneStatus();
-        break;
+    case HeartbeatStep::DiscoverZoneStatus:
+      toPanelSendDiscoverZoneStatus();
+      break;
 
-      default:
-        nextHeartbeatStep = HeartbeatStep::DiscoverLog;
-        break;
-    }
+    default:
+      nextHeartbeatStep = HeartbeatStep::DiscoverLog;
+      break;
   }
+  
 }
 
 
@@ -1020,9 +1020,6 @@ void panelEngineMessageHandler(unsigned long now) {
     if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
     memset(&pendingAction, 0, sizeof(PanelPendingAction));
   }
-
-
-
 
 
   // 3. Hybrid Quick Status: emit immediately on state change, or every 30s as keep-alive
