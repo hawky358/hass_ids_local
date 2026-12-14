@@ -3466,7 +3466,7 @@ void utilMaintainTelnetServer() {
   }
   
   // 3. Capture the fresh incoming client network socket handle completely in-place
-  compatAcceptTelnetClient(telnetServer);
+  telnetClient = compatAcceptTelnetClient(telnetServer);
   telnetClient.flush(); // Clear out the pipeline text buffers instantly
 
   // 4. Dispatch a clean welcome banner so you know your terminal session is active
