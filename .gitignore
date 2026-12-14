@@ -1,5 +1,5 @@
 *
 !.gitignore
-!Main/
-!Main/**
+!hass_ids_local/
+!hass_ids_local/**
 **/secrets.h
