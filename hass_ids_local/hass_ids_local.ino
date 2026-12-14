@@ -1,14 +1,12 @@
 #include <Arduino.h>
 #include <NTPClient.h> 
-#include <ESP8266WiFi.h>
-#include <ESP8266mDNS.h>
 #include <WiFiUdp.h>
 #include <ArduinoOTA.h>
-#include <SoftwareSerial.h>
 #include <PubSubClient.h> 
 #include <sys/time.h>
 #include <ArduinoJson.h>
 #include "secrets.h"
+#include "board_compat.h"
 
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
@@ -597,12 +595,9 @@ enum class HeartbeatStep {
 //  Hardware, Serial Bus & Protocol Constants
 // ----------------------------------------------------------------------------
 
-const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
-const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
 constexpr int panelRXBufferSize = 64;
 constexpr int panelTXBufferSize = 64;
 constexpr byte hardwareAuthKey[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
-SoftwareSerial panelBusSerial;
 
 constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a transmission
 constexpr unsigned long lockTimeoutMs = 300;
@@ -751,7 +746,7 @@ void initTelnetServer() {
 
 
 void initPanelBusSerial() {
-  panelBusSerial.begin(19200, SWSERIAL_8N1, fromPanelPin, toPanelPin, false, 256);
+  compatInitPanelSerial();
 }
 
 
@@ -3471,7 +3466,7 @@ void utilMaintainTelnetServer() {
   }
   
   // 3. Capture the fresh incoming client network socket handle completely in-place
-  telnetClient = telnetServer.available();
+  compatAcceptTelnetClient(telnetServer);
   telnetClient.flush(); // Clear out the pipeline text buffers instantly
 
   // 4. Dispatch a clean welcome banner so you know your terminal session is active
@@ -3846,31 +3841,25 @@ void toTelnetPrintProfiles() {
 
 
 void toTelnetPrintMemory() {
-  uint32_t freeHeap   = ESP.getFreeHeap();
-  uint32_t maxBlock   = ESP.getMaxFreeBlockSize();
-  uint8_t  fragPct    = ESP.getHeapFragmentation();
-  uint32_t freeStack  = ESP.getFreeContStack(); // Out of 4096 bytes total stack
-
-  // Approximate total usable user heap on ESP8266 (~48 KB = 49152 bytes)
-  constexpr uint32_t approxTotalHeap = 49152;
-  uint8_t heapUsedPct  = (freeHeap < approxTotalHeap) ? (((approxTotalHeap - freeHeap) * 100) / approxTotalHeap) : 0;
-  uint8_t stackUsedPct = (freeStack < 4096) ? (((4096 - freeStack) * 100) / 4096) : 0;
+  CompatMemoryStats m = compatGetMemoryStats();
 
   char line[128];
-  toTelnetClientSendLog("--- ESP8266 MEMORY & STACK ---");
-
-  snprintf(line, sizeof(line), "Heap:  %u B free (~%u%% used) | Max Block: %u B | Frag: %u%%",
-           freeHeap, heapUsedPct, maxBlock, fragPct);
+  snprintf(line, sizeof(line), "--- %s MEMORY & STACK ---", compatGetChipName());
   toTelnetClientSendLog(line);
 
-  snprintf(line, sizeof(line), "Stack: %u B free / 4096 B (%u%% used)",
-           freeStack, stackUsedPct);
+  snprintf(line, sizeof(line), "Heap:  %u B free (~%u%% used) | Max Block: %u B | Frag: %u%%",
+           m.freeHeap, m.heapUsedPct, m.maxBlock, m.fragPct);
+  toTelnetClientSendLog(line);
+
+  snprintf(line, sizeof(line), "Stack: %u B free / %u B (%u%% used)",
+           m.freeStack, m.totalStack, m.stackUsedPct);
   toTelnetClientSendLog(line);
 
   snprintf(line, sizeof(line), "Flash: %u B sketch used / %u B free | CPU: %u MHz | Uptime: %lu s",
            ESP.getSketchSize(), ESP.getFreeSketchSpace(), ESP.getCpuFreqMHz(), millis() / 1000);
   toTelnetClientSendLog(line);
 }
+
 
 
 void utilCliFormatEspTime(char* outBuf, size_t bufSize) {
