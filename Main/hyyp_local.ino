@@ -228,7 +228,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType                  = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType              = 0x41; // 'A' (Acknowledgment Category)
     constexpr byte CommandCodeAuthSuccess   = 0x01; // Security token accepted pass
-    constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success
+    constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success / ????General success???)
     constexpr int MaxFrameSize              = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
   }
 }
@@ -579,9 +579,9 @@ constexpr byte hardwareAuthKey[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
 SoftwareSerial panelBusSerial;
 
 constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a transmission
-constexpr unsigned long lockTimeoutMs = 100;
-constexpr unsigned long busIdleTimeoutMs = 40;
-constexpr unsigned long authTimeoutMs = 200;
+constexpr unsigned long lockTimeoutMs = 300;
+constexpr unsigned long busIdleTimeoutMs = 50;
+constexpr unsigned long authTimeoutMs = 250;
 constexpr unsigned long discoveryIntervalMs = 2000; // Poll aggressively during boot
 constexpr unsigned long heartbeatIntervalMs = 500; // Drive bus check every
 constexpr unsigned long stateWatchDogTimeoutMs = 30000;
@@ -1033,6 +1033,7 @@ void panelEngineMaintainInterlock(unsigned long now) {
 
   if (now - lastFrameSentTimeMs >= timeout) {
     waitingForPanelResponse = false;
+    toTelnetClientSendLog("!!!!!!!!!!!!!!!!interlock timeout!!!!!!!!!");
   }
 }
 
@@ -1042,11 +1043,10 @@ void panelEngineWaitForBusIdle() {
   while (millis() - start <= busIdleTimeoutMs) {
     yield();
     panelEngineCheckInboundTraffic(millis());
-    if (!waitingForPanelResponse ) return;   
+    if (!waitingForPanelResponse) return;   
   }
   waitingForPanelResponse = false;   
 }
-
 
 
 void panelEngineWaitForAuth() {
@@ -1403,11 +1403,12 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
   }
   if (finalFrameSize <= 0) return;
   panelEngineWaitForBusIdle();
-
+  
   utilLogRawFrame("--> toPANEL: ", txBuffer, finalFrameSize);
+
   panelBusSerial.write(txBuffer, finalFrameSize);
 
-  if (txBuffer[0] == 0x53) { 
+  if (txBuffer[0] == PanelTxProtocol::Common::SofMarker) { 
     waitingForPanelResponse = true;
   }
   lastFrameSentTimeMs = millis();
@@ -1455,7 +1456,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
    
 
   PanelResponseType responseType = fromPanelDecodeResponse(buffer, length);
-
+  waitingForPanelResponse = false;
   switch (responseType) {
 
     case PanelResponseType::DiscoverInit: {
