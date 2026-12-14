@@ -16,5 +16,9 @@ constexpr uint16_t mqtt_port    = 1883;
 constexpr char mqtt_user[]      = "your_mqtt_username";
 constexpr char mqtt_password[]  = "your_mqtt_password";
 
+constexpr char hass_node_suffix[] = "alarm";  //This is a suffix which will be added to create a unique ID in HASS. 
+                                            //The default is fine, but you can change this if you for example have multiple of these local HYYP 
+                                            // running on multiple Panels feeding the same HASS. This will prevent conflicts
+
 constexpr char ntpServerName[]  = "0.za.pool.ntp.org"; 
 constexpr char posixTimezone[]  = "SAST-2";

@@ -640,6 +640,11 @@ constexpr unsigned long mqttQuickStatusSendIntervalMs = 30*1000;
 constexpr unsigned int mqttJsonBufferSize = 5120;
 constexpr unsigned int mqttClientBufferSize = mqttJsonBufferSize;
 
+constexpr char hass_node_id_prefix[] = "hyyp_local";
+bool mqttHassDiscoveryDirty = false;
+int  mqttHassDiscoveryStep  = 0;
+char hass_node_id[48];
+
 // ----------------------------------------------------------------------------
 //  Time & NTP Synchronization
 // ----------------------------------------------------------------------------
@@ -688,6 +693,7 @@ void loop() {
   panelEngineStateWatchdog(now);
   mqttMaintainConnection(now);
   panelEngineMessageHandler(now);
+  mqttProcessHassDiscovery();
 }
 
 
@@ -728,6 +734,7 @@ void initTimeSyncService() {
 
 
 void initMqttService() {
+  snprintf(hass_node_id, sizeof(hass_node_id), "%s_%s", hass_node_id_prefix, hass_node_suffix);
   mqttClient.setServer(mqtt_server, mqtt_port);
   mqttClient.setBufferSize(mqttClientBufferSize);
   mqttClient.setCallback(mqttOnMessageReceived);
@@ -1515,7 +1522,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       } else {
         zonePageSyncComplete = true; // All 64 pages loaded, flag completion for the next manager turn
         mqttDetailStatusDirty = true;
-
+        mqttHassDiscoveryDirty = true;
       }
       break;
     }
@@ -3424,6 +3431,261 @@ int utilAppendZoneFlagArray(char* outBuf, size_t bufSize, int pos, const char* k
   }
   return pos;
 }
+
+
+
+
+
+
+//Home assistant
+
+void mqttBuildHassUniqueId(char* outBuf, size_t bufSize, const char* suffix) {
+  if (outBuf == NULL || bufSize == 0) return;
+  snprintf(outBuf, bufSize, "%s_%s", hass_node_id, suffix);
+}
+
+
+void mqttBuildHassDiscoveryTopic(char* outBuf, size_t bufSize, const char* component, const char* objectId) {
+  if (outBuf == NULL || bufSize == 0) return;
+  snprintf(outBuf, bufSize, "homeassistant/%s/%s/%s/config", component, hass_node_id, objectId);
+}
+
+
+void mqttBuildHassDeviceJson(char* outBuf, size_t bufSize) {
+  if (outBuf == NULL || bufSize == 0) return;
+  snprintf(outBuf, bufSize,
+           "\"dev\":{\"ids\":[\"%s\"],\"name\":\"IDS X-Series Alarm\",\"mf\":\"IDS\",\"mdl\":\"%s\"}",
+           hass_node_id,
+           currentPanelStatus.panelModelCode[0] != '\0' ? currentPanelStatus.panelModelCode : "X-Series");
+}
+
+
+void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[16];
+  char devJson[160];
+
+  snprintf(objId, sizeof(objId), "p%d", partNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Partition %d\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\","
+           "\"val_tpl\":\"{%% set s = (value_json.partitions | selectattr('id', 'equalto', %d) | list | first | default({'state':'disarmed'})).state %%}{{ 'armed_home' if s == 'armed_stay' else s }}\","
+           "\"cmd_t\":\"%s\",\"pl_disarm\":\"disarm %d\",\"pl_arm_away\":\"arm %d\",\"pl_arm_home\":\"stay %d 1\","
+           "\"code_arm_req\":false,\"code_disarm_req\":false,"
+           "\"avty_t\":\"%s\",%s}",
+           partNum, uniqId,
+           topic_alarm_status, partNum,
+           topic_alarm_commands, partNum, partNum, partNum,
+           topic_alarm_avail, devJson);
+
+
+}
+
+
+void mqttBuildHassStayButtonConfig(int partNum, int profileNum, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[24];
+  char devJson[160];
+
+  snprintf(objId, sizeof(objId), "p%d_stay%d", partNum, profileNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Partition %d Stay Profile %d\",\"uniq_id\":\"%s\","
+           "\"cmd_t\":\"%s\",\"pl_prs\":\"stay %d %d\","
+           "\"icon\":\"mdi:shield-home\",\"avty_t\":\"%s\",%s}",
+           partNum, profileNum, uniqId,
+           topic_alarm_commands, partNum, profileNum,
+           topic_alarm_avail, devJson);
+}
+
+
+void mqttBuildHassZoneSensorConfig(int zoneNum, const char* zoneName, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[16];
+  char devJson[160];
+
+  snprintf(objId, sizeof(objId), "z%d", zoneNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"%s\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ 'ON' if %d in value_json.zones.violated else 'OFF' }}\","
+           "\"avty_t\":\"%s\",%s}",
+           zoneName, uniqId,
+           topic_alarm_status, zoneNum,
+           topic_alarm_avail, devJson);
+}
+
+
+void mqttBuildHassZoneBypassConfig(int zoneNum, const char* zoneName, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[24];
+  char devJson[160];
+
+  snprintf(objId, sizeof(objId), "z%d_byp", zoneNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"%s Bypass\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ 'ON' if %d in value_json.zones.bypassed else 'OFF' }}\","
+           "\"stat_on\":\"ON\",\"stat_off\":\"OFF\","
+           "\"cmd_t\":\"%s\",\"pl_on\":\"bypass %d\",\"pl_off\":\"unbypass %d\","
+           "\"icon\":\"mdi:shield-off-outline\",\"avty_t\":\"%s\",%s}",
+           zoneName, uniqId,
+           topic_alarm_status, zoneNum,
+           topic_alarm_commands, zoneNum, zoneNum,
+           topic_alarm_avail, devJson);
+
+}
+
+
+void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[24];
+  char devJson[160];
+
+  snprintf(objId, sizeof(objId), "p%d_status", partNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Partition %d Status\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\","
+           "\"val_tpl\":\"{%% set p = (value_json.partitions | selectattr('id', 'equalto', %d) | list | first | default({'state':'disarmed','profile':0})) %%}"
+           "{{ 'armed_stay_' ~ p.profile if p.state == 'armed_stay' else p.state }}\","
+           "\"icon\":\"mdi:shield-check-outline\",\"avty_t\":\"%s\",%s}",
+           partNum, uniqId,
+           topic_alarm_status, partNum,
+           topic_alarm_avail, devJson);
+}
+
+
+void mqttProcessHassDiscovery() {
+  if (!mqttHassDiscoveryDirty || !mqttClient.connected()) {
+    return;
+  }
+
+
+  char topicBuf[128];
+  char cfgBuf[640];
+  char objId[24];
+
+  // Steps 0..7: Partitions 1..8 (+ Stay Profile 1..4 buttons for active partitions)
+  if (mqttHassDiscoveryStep < 8) {
+    int p = mqttHassDiscoveryStep + 1;
+    const PartitionStatus& part = currentPanelStatus.partitions[p];
+
+    bool hasZones = false;
+    for (int z = 1; z <= 64; z++) {
+      if (part.allocatedZones[z]) {
+        hasZones = true;
+        break;
+      }
+    }
+
+    snprintf(objId, sizeof(objId), "p%d", p);
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "alarm_control_panel", objId);
+
+    if (hasZones) {
+      mqttBuildHassPartitionConfig(p, cfgBuf, sizeof(cfgBuf));
+      mqttClient.publish(topicBuf, cfgBuf, true);
+
+      for (int prof = 1; prof <= 4; prof++) {
+        snprintf(objId, sizeof(objId), "p%d_stay%d", p, prof);
+        mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
+        mqttBuildHassStayButtonConfig(p, prof, cfgBuf, sizeof(cfgBuf));
+        mqttClient.publish(topicBuf, cfgBuf, true);
+      }
+    } else {
+      mqttClient.publish(topicBuf, "", true);
+    }
+
+
+    snprintf(objId, sizeof(objId), "p%d_status", p);
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", objId);
+    if (hasZones) {
+      mqttBuildHassPartitionStatusConfig(p, cfgBuf, sizeof(cfgBuf));
+      mqttClient.publish(topicBuf, cfgBuf, true);
+    } else {
+      mqttClient.publish(topicBuf, "", true);
+    }
+
+
+
+    mqttHassDiscoveryStep++;
+    return;
+  }
+
+  // Steps 8..71: Zones 1..64 (Violated binary_sensor + Bypass switch, or empty "" to clear unused)
+  if (mqttHassDiscoveryStep < 72) {
+    int z = (mqttHassDiscoveryStep - 8) + 1;
+    const ZoneStatus& zn = currentPanelStatus.zones[z];
+    bool isConfigured = (zn.zoneName[0] != '\0' && (uint8_t)zn.zoneName[0] != 0xFF);
+
+    snprintf(objId, sizeof(objId), "z%d", z);
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", objId);
+    if (isConfigured) {
+      mqttBuildHassZoneSensorConfig(z, zn.zoneName, cfgBuf, sizeof(cfgBuf));
+      mqttClient.publish(topicBuf, cfgBuf, true);
+    } else {
+      mqttClient.publish(topicBuf, "", true);
+    }
+
+    snprintf(objId, sizeof(objId), "z%d_byp", z);
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "switch", objId);
+    if (isConfigured) {
+      mqttBuildHassZoneBypassConfig(z, zn.zoneName, cfgBuf, sizeof(cfgBuf));
+      mqttClient.publish(topicBuf, cfgBuf, true);
+    } else {
+      mqttClient.publish(topicBuf, "", true);
+    }
+
+    mqttHassDiscoveryStep++;
+    return;
+  }
+
+  // Done
+  mqttHassDiscoveryDirty = false;
+  mqttHassDiscoveryStep  = 0;
+  toTelnetClientSendLog("MQTT: Home Assistant discovery configs published.");
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ============================================================================
 //  10. GENERAL & TIME UTILITIES
