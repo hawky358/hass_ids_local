@@ -231,6 +231,24 @@ namespace PanelRxProtocol { //From panel
     constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success / ????General success???)
     constexpr int MaxFrameSize              = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
   }
+
+  namespace ActionRejectedFrame {
+    constexpr byte MsgType                  = 0x48; // 'H' (Handshake Status)
+    constexpr byte CommandType              = 0x4E; // 'N' (Negative Acknowledgment Category)
+    constexpr byte CommandCodeNotAllowed    = 0x07; // Command rejected (partition not ready / zone not bypassable)
+    constexpr int MaxFrameSize              = 9;    // S + H + SEQ + LEN + N + Code + CHK1 + CHK2 + 'd'
+  }
+
+
+
+
+
+
+
+
+
+
+
 }
 
 
@@ -508,6 +526,13 @@ struct PanelContactIdReport {
 };
 
 
+struct PanelPendingAction {
+  char action[48]; // Set when command is sent (e.g., "Arm Partition 1", "Bypass Zone 12")
+  char error[64];  // Set only if the panel rejects it (e.g., "Not ready or not allowed")
+};
+
+
+
 
 enum class SystemState {
   BootDiscovery,
@@ -546,6 +571,7 @@ enum class PanelResponseType {
   UnknownRejection,
   Invalid,
   UnknownResponse,
+  ActionRejected,
   
 };
 
@@ -612,6 +638,9 @@ bool zonePageSyncComplete  = false; // Explicitly tracks DZ zone text loop compl
 AlarmPanelStatus currentPanelStatus;
 PanelLogEvent pendingLogEvent;
 PanelContactIdReport pendingCidReport;
+
+PanelPendingAction pendingAction;
+
 
 // ----------------------------------------------------------------------------
 //  Network, MQTT & Telnet Services
@@ -983,6 +1012,18 @@ void panelEngineMessageHandler(unsigned long now) {
     if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
     memset(&pendingCidReport, 0, sizeof(PanelContactIdReport));
   }
+
+  // Drain pending Action Rejected error (4E 07)
+  if (pendingAction.error[0] != '\0') {
+    mqttBuildActionErrorJson(pendingAction, mqttJsonBuf, sizeof(mqttJsonBuf));
+    toTelnetClientSendLog(mqttJsonBuf);
+    if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
+    memset(&pendingAction, 0, sizeof(PanelPendingAction));
+  }
+
+
+
+
 
   // 3. Hybrid Quick Status: emit immediately on state change, or every 30s as keep-alive
   if (mqttQuickStatusDirty || (now - mqttLastQuickStatusPublishMs >= mqttQuickStatusSendIntervalMs)) {
@@ -1364,10 +1405,9 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, bool stayArm, int stay
 
   txBuffer[PanelTxProtocol::ArmCommandFrame::ModeByteOffset] = modeByte;
 
-  // 4. Execute the dynamic PIN scrambling utility straight into the buffer targets
   utilScramblePin(txBuffer, PanelTxProtocol::ArmCommandFrame::PinStartOffset, rawPin);
 
-  // 5. Finalize signatures and stream across the wire
+  utilSetPendingAction(partitionNum, setArm, stayArm, stayProfileNum);
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
 }
@@ -1388,8 +1428,7 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
   txBuffer[PanelTxProtocol::BypassCommandFrame::ActionOffset] = setBypass ? 0x01 : 0x00;
   utilScramblePin(txBuffer, PanelTxProtocol::BypassCommandFrame::PinStartOffset, rawPin);
 
-
-
+  utilSetPendingAction(zoneNum, setBypass);
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
 }
@@ -1403,7 +1442,7 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
   }
   if (finalFrameSize <= 0) return;
   panelEngineWaitForBusIdle();
-  
+
   utilLogRawFrame("--> toPANEL: ", txBuffer, finalFrameSize);
 
   panelBusSerial.write(txBuffer, finalFrameSize);
@@ -1592,6 +1631,10 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
     }
 
 
+    case PanelResponseType::ActionRejected:
+      fromPanelParseActionRejected();
+      break;
+
 
     case PanelResponseType::Normal:{
       break;
@@ -1702,6 +1745,13 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandCode == PanelRxProtocol::DiscoverPartitionsFrame::CommandCode) {
     return PanelResponseType::PartitionData;
   }
+  // Match 'H' + 'N' + 0x07 -> Panel rejected action (partition not ready / zone not bypassable)
+  if (msgType == PanelRxProtocol::ActionRejectedFrame::MsgType &&
+      commandType == PanelRxProtocol::ActionRejectedFrame::CommandType &&
+      commandCode == PanelRxProtocol::ActionRejectedFrame::CommandCodeNotAllowed) {
+    return PanelResponseType::ActionRejected;
+  }
+
 
 
   //  Match 'R' + 'D' + 's' -> Panel Settings Directory Page
@@ -2379,6 +2429,18 @@ void fromPanelParseTimeResponse(const byte* incomingBuffer, int length, PanelDat
   panelClock.isTimeValid = true;
 }
 
+
+
+
+void fromPanelParseActionRejected() {
+  snprintf(pendingAction.error, sizeof(pendingAction.error),
+           "Rejected by panel (not ready or not allowed)");
+}
+
+
+
+
+
 // ============================================================================
 //  8. FRAME FINALIZATION & CHECKSUM GENERATORS
 // ============================================================================
@@ -2795,6 +2857,18 @@ void mqttBuildReportEventJson(const PanelContactIdReport& rep, char* outBuf, siz
            rep.partitionNumber,
            rep.userOrZoneNumber,
            rep.summary);
+}
+
+
+void mqttBuildActionErrorJson(const PanelPendingAction& act, char* outBuf, size_t bufSize) {
+  if (outBuf == NULL || bufSize == 0) return;
+
+  const char* actionLabel = (act.action[0] != '\0') ? act.action : "Panel action";
+  snprintf(outBuf, bufSize,
+           "{\"source\":\"ERR\",\"eventcode\":7,\"action\":\"%s\",\"msg\":\"%s: %s\"}",
+           actionLabel,
+           actionLabel,
+           act.error);
 }
 
 
@@ -3264,6 +3338,30 @@ void utilRecalculateStayBypassedZones() {
 
     currentPanelStatus.zones[z].isStayBypassed = stayBypassed;
   }
+}
+
+// Overload 1: Arm / Stay / Disarm actions
+void utilSetPendingAction(int partitionNum, bool setArm, bool stayArm, int stayProfileNum) {
+  memset(&pendingAction, 0, sizeof(PanelPendingAction));
+
+  if (!setArm) {
+    snprintf(pendingAction.action, sizeof(pendingAction.action),
+             "Disarm Partition %d", partitionNum);
+  } else if (stayArm) {
+    snprintf(pendingAction.action, sizeof(pendingAction.action),
+             "Stay Arm Partition %d (Profile %d)", partitionNum, stayProfileNum);
+  } else {
+    snprintf(pendingAction.action, sizeof(pendingAction.action),
+             "Away Arm Partition %d", partitionNum);
+  }
+}
+
+// Overload 2: Zone Bypass / Unbypass actions
+void utilSetPendingAction(int zoneNum, bool setBypass) {
+  memset(&pendingAction, 0, sizeof(PanelPendingAction));
+
+  snprintf(pendingAction.action, sizeof(pendingAction.action),
+           "%s Zone %d", setBypass ? "Bypass" : "Unbypass", zoneNum);
 }
 
 
