@@ -527,7 +527,7 @@ struct PanelContactIdReport {
 
 
 struct PanelPendingAction {
-  char action[48]; // Set when command is sent (e.g., "Arm Partition 1", "Bypass Zone 12")
+  char action[64]; // Set when command is sent (e.g., "Arm Partition 1", "Bypass Zone 12")
   char error[64];  // Set only if the panel rejects it (e.g., "Not ready or not allowed")
 };
 
@@ -2154,8 +2154,10 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
       outEvent.zoneNumber      = zoneNum;
+      char zoneLabel[32];
+      utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
       snprintf(outEvent.summary, sizeof(outEvent.summary),
-               "Partition %d Alarm Triggered (Zone %d)", partNum, zoneNum);
+               "Partition %d Alarm Triggered - %s", partNum, zoneLabel);
       break;
     }
 
@@ -2164,10 +2166,13 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
       outEvent.zoneNumber      = zoneNum;
+      char zoneLabel[32];
+      utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
       snprintf(outEvent.summary, sizeof(outEvent.summary),
-               "Partition %d Alarm Restored (Zone %d)", partNum, zoneNum);
+               "Partition %d Alarm Restored - %s", partNum, zoneLabel);
       break;
     }
+
 
     case 0x0D: { // AC Mains Power Fail
       snprintf(outEvent.summary, sizeof(outEvent.summary),
@@ -2199,11 +2204,13 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       int zoneNum = outEvent.eventTarget + 1;
       bool isBypassed = (outEvent.eventState == 0x01);
       outEvent.zoneNumber = zoneNum;
-
+      char zoneLabel[32];
+      utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
       snprintf(outEvent.summary, sizeof(outEvent.summary),
-               "Zone %d %s", zoneNum, isBypassed ? "Bypassed" : "Unbypassed");
+               "%s %s", zoneLabel, isBypassed ? "Bypassed" : "Unbypassed");
       break;
     }
+
 
 
     case 0x55: { // Partition Exit Delay Started
@@ -2220,10 +2227,13 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     case 0x57: { // Zone Unbypassed
       int zoneNum = outEvent.eventTarget + 1;
       outEvent.zoneNumber = zoneNum;
+      char zoneLabel[32];
+      utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
       snprintf(outEvent.summary, sizeof(outEvent.summary),
-               "Zone %d Unbypassed", zoneNum);
+               "%s Unbypassed", zoneLabel);
       break;
     }
+
 
 
 
@@ -3360,8 +3370,24 @@ void utilSetPendingAction(int partitionNum, bool setArm, bool stayArm, int stayP
 void utilSetPendingAction(int zoneNum, bool setBypass) {
   memset(&pendingAction, 0, sizeof(PanelPendingAction));
 
+  char zoneLabel[32];
+  utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
+
   snprintf(pendingAction.action, sizeof(pendingAction.action),
-           "%s Zone %d", setBypass ? "Bypass" : "Unbypass", zoneNum);
+           "%s %s", setBypass ? "Bypass" : "Unbypass", zoneLabel);
+}
+
+
+
+void utilFormatZoneLabel(int zoneNum, char* outBuf, size_t bufSize) {
+  if (outBuf == NULL || bufSize == 0) return;
+
+  const char* zoneName = (zoneNum >= 1 && zoneNum <= 64) ? currentPanelStatus.zones[zoneNum].zoneName : "";
+  if (zoneName[0] != '\0' && (uint8_t)zoneName[0] != 0xFF) {
+    snprintf(outBuf, bufSize, "%s (Zone %d)", zoneName, zoneNum);
+  } else {
+    snprintf(outBuf, bufSize, "Zone %d", zoneNum);
+  }
 }
 
 
