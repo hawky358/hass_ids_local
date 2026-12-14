@@ -663,11 +663,14 @@ unsigned long mqttLastQuickStatusPublishMs = 0;
 constexpr unsigned long mqttQuickStatusSendIntervalMs = 30*1000;
 constexpr unsigned int mqttJsonBufferSize = 5120;
 constexpr unsigned int mqttClientBufferSize = mqttJsonBufferSize;
+char mqttJsonBuf[mqttJsonBufferSize];
 
-constexpr char hass_node_id_prefix[] = "hyyp_local";
+constexpr char hass_node_id_prefix[] = "ids_local";
+constexpr char hass_friendly_name_prefix[] = "ids_local"; 
 bool mqttHassDiscoveryDirty = false;
 int  mqttHassDiscoveryStep  = 0;
 char hass_node_id[48];
+char hass_friendly_name[64];
 
 // ----------------------------------------------------------------------------
 //  Time & NTP Synchronization
@@ -758,7 +761,8 @@ void initTimeSyncService() {
 
 
 void initMqttService() {
-  snprintf(hass_node_id, sizeof(hass_node_id), "%s_%s", hass_node_id_prefix, hass_node_suffix);
+  snprintf(hass_node_id, sizeof(hass_node_id), "%s_%s", hass_node_id_prefix, hass_node_id_suffix);
+  snprintf(hass_friendly_name, sizeof(hass_friendly_name), "%s_%s", hass_friendly_name_prefix, hass_friendly_name_suffix);
   mqttClient.setServer(mqtt_server, mqtt_port);
   mqttClient.setBufferSize(mqttClientBufferSize);
   mqttClient.setCallback(mqttOnMessageReceived);
@@ -989,7 +993,6 @@ void panelEngineManageTimeSync(unsigned long now) {
 
 
 void panelEngineMessageHandler(unsigned long now) {
-  static char mqttJsonBuf[mqttJsonBufferSize];
   bool mqttReady = mqttClient.connected();
 
   // 1. Drain pending 44 4C (DL) Log Event
@@ -2924,16 +2927,18 @@ void mqttBuildHassDiscoveryTopic(char* outBuf, size_t bufSize, const char* compo
 void mqttBuildHassDeviceJson(char* outBuf, size_t bufSize) {
   if (outBuf == NULL || bufSize == 0) return;
   snprintf(outBuf, bufSize,
-           "\"dev\":{\"ids\":[\"%s\"],\"name\":\"IDS X-Series Alarm\",\"mf\":\"IDS\",\"mdl\":\"%s\"}",
+           "\"dev\":{\"ids\":[\"%s\"],\"name\":\"%s\",\"mf\":\"IDS\",\"mdl\":\"%s\"}",
            hass_node_id,
-           currentPanelStatus.panelModelCode[0] != '\0' ? currentPanelStatus.panelModelCode : "X-Series");
+           hass_friendly_name,
+           currentPanelStatus.panelModelCode[0] != '\0' ? currentPanelStatus.panelModelCode : "IDS");
 }
+
 
 
 void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[16];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d", partNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -2958,7 +2963,7 @@ void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
 void mqttBuildHassStayButtonConfig(int partNum, int profileNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d_stay%d", partNum, profileNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -2977,7 +2982,7 @@ void mqttBuildHassStayButtonConfig(int partNum, int profileNum, char* outBuf, si
 void mqttBuildHassZoneSensorConfig(int zoneNum, const char* zoneName, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[16];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "z%d", zoneNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -2996,7 +3001,7 @@ void mqttBuildHassZoneSensorConfig(int zoneNum, const char* zoneName, char* outB
 void mqttBuildHassZoneBypassConfig(int zoneNum, const char* zoneName, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "z%d_byp", zoneNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -3012,14 +3017,13 @@ void mqttBuildHassZoneBypassConfig(int zoneNum, const char* zoneName, char* outB
            topic_alarm_status, zoneNum,
            topic_alarm_commands, zoneNum, zoneNum,
            topic_alarm_avail, devJson);
-
 }
 
 
 void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d_status", partNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -3039,7 +3043,7 @@ void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSiz
 
 void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
   char uniqId[64];
-  char devJson[160];
+  char devJson[192];
 
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "last_event");
   mqttBuildHassDeviceJson(devJson, sizeof(devJson));
@@ -3059,7 +3063,7 @@ void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
 void mqttBuildHassArmAwayButtonConfig(int partNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d_arm_away", partNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -3077,7 +3081,7 @@ void mqttBuildHassArmAwayButtonConfig(int partNum, char* outBuf, size_t bufSize)
 
 void mqttBuildHassTroubleSensorConfig(const char* name, const char* objId, const char* jsonKey, char* outBuf, size_t bufSize) {
   char uniqId[64];
-  char devJson[160];
+  char devJson[192];
 
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
   mqttBuildHassDeviceJson(devJson, sizeof(devJson));
@@ -3095,7 +3099,7 @@ void mqttBuildHassTroubleSensorConfig(const char* name, const char* objId, const
 
 void mqttBuildHassRecreateEntitiesConfig(char* outBuf, size_t bufSize) {
   char uniqId[64];
-  char devJson[160];
+  char devJson[192];
 
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "recreate_entities");
   mqttBuildHassDeviceJson(devJson, sizeof(devJson));
@@ -3118,7 +3122,6 @@ void mqttProcessHassDiscovery() {
 
 
   char topicBuf[128];
-  char cfgBuf[640];
   char objId[24];
 
   // Steps 0..7: Partitions 1..8 (+ Stay Profile 1..4 buttons for active partitions)
@@ -3138,19 +3141,19 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "alarm_control_panel", objId);
 
     if (hasZones) {
-      mqttBuildHassPartitionConfig(p, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassPartitionConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
       snprintf(objId, sizeof(objId), "p%d_arm_away", p);
       mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
-      mqttBuildHassArmAwayButtonConfig(p, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassArmAwayButtonConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
       for (int prof = 1; prof <= 4; prof++) {
         snprintf(objId, sizeof(objId), "p%d_stay%d", p, prof);
         mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
-        mqttBuildHassStayButtonConfig(p, prof, cfgBuf, sizeof(cfgBuf));
-        mqttClient.publish(topicBuf, cfgBuf, true);
+        mqttBuildHassStayButtonConfig(p, prof, mqttJsonBuf, sizeof(mqttJsonBuf));
+        mqttClient.publish(topicBuf, mqttJsonBuf, true);
       }
     } else {
       mqttClient.publish(topicBuf, "", true);
@@ -3160,8 +3163,8 @@ void mqttProcessHassDiscovery() {
     snprintf(objId, sizeof(objId), "p%d_status", p);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", objId);
     if (hasZones) {
-      mqttBuildHassPartitionStatusConfig(p, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassPartitionStatusConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
     } else {
       mqttClient.publish(topicBuf, "", true);
     }
@@ -3182,8 +3185,8 @@ void mqttProcessHassDiscovery() {
     snprintf(objId, sizeof(objId), "z%d", z);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", objId);
     if (isConfigured) {
-      mqttBuildHassZoneSensorConfig(z, zn.zoneName, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassZoneSensorConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
     } else {
       mqttClient.publish(topicBuf, "", true);
     }
@@ -3191,8 +3194,8 @@ void mqttProcessHassDiscovery() {
     snprintf(objId, sizeof(objId), "z%d_byp", z);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "switch", objId);
     if (isConfigured) {
-      mqttBuildHassZoneBypassConfig(z, zn.zoneName, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassZoneBypassConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
     } else {
       mqttClient.publish(topicBuf, "", true);
     }
@@ -3204,8 +3207,8 @@ void mqttProcessHassDiscovery() {
   // Step 72: Global Push Info / Last Event sensor (DL & DR)
   if (mqttHassDiscoveryStep == 72) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", "last_event");
-    mqttBuildHassLastEventConfig(cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassLastEventConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
@@ -3215,20 +3218,20 @@ void mqttProcessHassDiscovery() {
   // Step 73: System Trouble binary_sensors (AC, Battery, Siren, Tamper)
   if (mqttHassDiscoveryStep == 73) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_ac");
-    mqttBuildHassTroubleSensorConfig("AC Trouble", "tr_ac", "ac", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("AC Trouble", "tr_ac", "ac", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_battery");
-    mqttBuildHassTroubleSensorConfig("Battery Trouble", "tr_battery", "battery", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("Battery Trouble", "tr_battery", "battery", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_siren");
-    mqttBuildHassTroubleSensorConfig("Siren Trouble", "tr_siren", "siren", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("Siren Trouble", "tr_siren", "siren", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_tamper");
-    mqttBuildHassTroubleSensorConfig("Tamper Trouble", "tr_tamper", "tamper", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("Tamper Trouble", "tr_tamper", "tamper", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
@@ -3238,8 +3241,8 @@ void mqttProcessHassDiscovery() {
   // Step 74: Configuration utility button (Recreate Entities -> resync)
   if (mqttHassDiscoveryStep == 74) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", "recreate_entities");
-    mqttBuildHassRecreateEntitiesConfig(cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassRecreateEntitiesConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
