@@ -1,15 +1,14 @@
 #include <Arduino.h>
 #include <NTPClient.h> 
-#include <ESP8266WiFi.h>
-#include <ESP8266mDNS.h>
 #include <WiFiUdp.h>
 #include <ArduinoOTA.h>
-#include <SoftwareSerial.h>
 #include <PubSubClient.h> 
 #include <sys/time.h>
 #include <ArduinoJson.h>
 #include "secrets.h"
+#include "board_compat.h"
 
+#define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
@@ -441,6 +440,32 @@ namespace PanelTxProtocol {
   }
 
 
+
+
+    namespace PgmOutputCommandFrame {
+    constexpr byte MsgType          = 0x57; // 'W' (Write Request)
+    constexpr byte CommandType      = 0x41; // 'A'
+    constexpr byte CommandCode      = 0x4F; // 'O' (Activate Output / PGM)
+    constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
+
+    // DATA LAYER COMPONENT OFFSETS
+    constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
+    constexpr int OutputOffset      = 12;   // Index for the 0-based PGM output target byte (0x00 = PGM 1)
+    constexpr int ActionOffset      = 13;   // Index for the PGM action mode (0x00=Off, 0x01=On, 0x02=Pulse)
+    constexpr int TotalFrameSize    = 17;   // S + W + SEQ + LEN + A + O + 6 PIN + Output + Action + VAL + CHK + 'd'
+
+    // ACTION MODES
+    
+    constexpr byte ActionOn         = 0x00;
+    constexpr byte ActionOff        = 0x01;
+    constexpr byte ActionPulse      = 0x02;
+  }
+
+
+
+
+
+
 }
 
 
@@ -597,12 +622,9 @@ enum class HeartbeatStep {
 //  Hardware, Serial Bus & Protocol Constants
 // ----------------------------------------------------------------------------
 
-const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
-const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
 constexpr int panelRXBufferSize = 64;
 constexpr int panelTXBufferSize = 64;
 constexpr byte hardwareAuthKey[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
-SoftwareSerial panelBusSerial;
 
 constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a transmission
 constexpr unsigned long lockTimeoutMs = 300;
@@ -647,12 +669,10 @@ PanelPendingAction pendingAction;
 // ----------------------------------------------------------------------------
 
 constexpr char otaName[] = "HYYP_Local";
-constexpr uint16_t telnetPort = 23;
-bool telnetQuietMode = false;
 WiFiClient espClient;           
 PubSubClient mqttClient(espClient); 
-WiFiServer telnetServer(telnetPort);
-WiFiClient telnetClient;
+bool telnetQuietMode = false;
+
 
 constexpr char topic_alarm_status[]   = "ids/alarm/alarm_status";
 constexpr char topic_alarm_details[]  = "ids/alarm/alarm_details";
@@ -668,11 +688,14 @@ unsigned long mqttLastQuickStatusPublishMs = 0;
 constexpr unsigned long mqttQuickStatusSendIntervalMs = 30*1000;
 constexpr unsigned int mqttJsonBufferSize = 5120;
 constexpr unsigned int mqttClientBufferSize = mqttJsonBufferSize;
+char mqttJsonBuf[mqttJsonBufferSize];
 
-constexpr char hass_node_id_prefix[] = "hyyp_local";
+constexpr char hass_node_id_prefix[] = "ids_local";
+constexpr char hass_friendly_name_prefix[] = "ids_local"; 
 bool mqttHassDiscoveryDirty = false;
 int  mqttHassDiscoveryStep  = 0;
 char hass_node_id[48];
+char hass_friendly_name[64];
 
 // ----------------------------------------------------------------------------
 //  Time & NTP Synchronization
@@ -744,14 +767,10 @@ void initOTAService() {
 }
 
 
-void initTelnetServer() {
-  telnetServer.begin();
-  telnetServer.setNoDelay(true); 
-}
 
 
 void initPanelBusSerial() {
-  panelBusSerial.begin(19200, SWSERIAL_8N1, fromPanelPin, toPanelPin, false, 256);
+  compatInitPanelSerial();
 }
 
 
@@ -763,7 +782,8 @@ void initTimeSyncService() {
 
 
 void initMqttService() {
-  snprintf(hass_node_id, sizeof(hass_node_id), "%s_%s", hass_node_id_prefix, hass_node_suffix);
+  snprintf(hass_node_id, sizeof(hass_node_id), "%s_%s", hass_node_id_prefix, hass_node_id_suffix);
+  snprintf(hass_friendly_name, sizeof(hass_friendly_name), "%s_%s", hass_friendly_name_prefix, hass_friendly_name_suffix);
   mqttClient.setServer(mqtt_server, mqtt_port);
   mqttClient.setBufferSize(mqttClientBufferSize);
   mqttClient.setCallback(mqttOnMessageReceived);
@@ -994,7 +1014,6 @@ void panelEngineManageTimeSync(unsigned long now) {
 
 
 void panelEngineMessageHandler(unsigned long now) {
-  static char mqttJsonBuf[mqttJsonBufferSize];
   bool mqttReady = mqttClient.connected();
 
   // 1. Drain pending 44 4C (DL) Log Event
@@ -1426,6 +1445,28 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
   utilScramblePin(txBuffer, PanelTxProtocol::BypassCommandFrame::PinStartOffset, rawPin);
 
   utilSetPendingAction(zoneNum, setBypass);
+  utilFinaliseFrame(txBuffer);
+  toPanelSendData(txBuffer);
+}
+
+
+void toPanelSendPgmOutputCommand(int pgmNum, byte actionCode, const char* rawPin) {
+  if (rawPin == NULL) return;
+  if (pgmNum < 1 || pgmNum > 16) return;
+
+  toPanelQueueAuthChallenge();
+
+  byte txBuffer[panelTXBufferSize]; // Light stack space allocation with zero overhead
+  txBuffer[PanelTxProtocol::Common::SofMarkerOffset]          = PanelTxProtocol::Common::SofMarker;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]            = PanelTxProtocol::PgmOutputCommandFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset]      = PanelTxProtocol::PgmOutputCommandFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]        = PanelTxProtocol::PgmOutputCommandFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]        = PanelTxProtocol::PgmOutputCommandFrame::CommandCode;
+  txBuffer[PanelTxProtocol::PgmOutputCommandFrame::OutputOffset] = pgmNum - 1;
+  txBuffer[PanelTxProtocol::PgmOutputCommandFrame::ActionOffset] = actionCode;
+  utilScramblePin(txBuffer, PanelTxProtocol::PgmOutputCommandFrame::PinStartOffset, rawPin);
+
+  utilSetPendingAction(pgmNum, actionCode);
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
 }
@@ -2598,7 +2639,37 @@ bool systemProcessCommand(const char* rawCommand) {
     return true;
   }
 
+  if (strcmp(cmd, "pgm") == 0) {
+  if (argc < 3) return false;
+  int pgmNum = atoi(argv[1]);
+  if (pgmNum < 1 || pgmNum > 16) return false;
+
+  byte actionCode = 0xFF;
+  if (strcmp(argv[2], "off") == 0) {
+    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOff;
+  } else if (strcmp(argv[2], "on") == 0) {
+    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOn;
+  } else if (strcmp(argv[2], "pulse") == 0) {
+    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionPulse;
+  } else {
+    return false;
+  }
+
+  const char* pinToUse = (argc >= 4) ? argv[3] : armPin;
+  toPanelSendPgmOutputCommand(pgmNum, actionCode, pinToUse);
+  return true;
+}
+
+
+
   return false;
+
+
+
+
+
+
+
 }
 
 
@@ -2926,16 +2997,18 @@ void mqttBuildHassDiscoveryTopic(char* outBuf, size_t bufSize, const char* compo
 void mqttBuildHassDeviceJson(char* outBuf, size_t bufSize) {
   if (outBuf == NULL || bufSize == 0) return;
   snprintf(outBuf, bufSize,
-           "\"dev\":{\"ids\":[\"%s\"],\"name\":\"IDS X-Series Alarm\",\"mf\":\"IDS\",\"mdl\":\"%s\"}",
+           "\"dev\":{\"ids\":[\"%s\"],\"name\":\"%s\",\"mf\":\"IDS\",\"mdl\":\"%s\"}",
            hass_node_id,
-           currentPanelStatus.panelModelCode[0] != '\0' ? currentPanelStatus.panelModelCode : "X-Series");
+           hass_friendly_name,
+           currentPanelStatus.panelModelCode[0] != '\0' ? currentPanelStatus.panelModelCode : "IDS");
 }
+
 
 
 void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[16];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d", partNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -2960,7 +3033,7 @@ void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
 void mqttBuildHassStayButtonConfig(int partNum, int profileNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d_stay%d", partNum, profileNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -2979,7 +3052,7 @@ void mqttBuildHassStayButtonConfig(int partNum, int profileNum, char* outBuf, si
 void mqttBuildHassZoneSensorConfig(int zoneNum, const char* zoneName, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[16];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "z%d", zoneNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -2998,7 +3071,7 @@ void mqttBuildHassZoneSensorConfig(int zoneNum, const char* zoneName, char* outB
 void mqttBuildHassZoneBypassConfig(int zoneNum, const char* zoneName, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "z%d_byp", zoneNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -3014,14 +3087,13 @@ void mqttBuildHassZoneBypassConfig(int zoneNum, const char* zoneName, char* outB
            topic_alarm_status, zoneNum,
            topic_alarm_commands, zoneNum, zoneNum,
            topic_alarm_avail, devJson);
-
 }
 
 
 void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d_status", partNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -3041,7 +3113,7 @@ void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSiz
 
 void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
   char uniqId[64];
-  char devJson[160];
+  char devJson[192];
 
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "last_event");
   mqttBuildHassDeviceJson(devJson, sizeof(devJson));
@@ -3061,7 +3133,7 @@ void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
 void mqttBuildHassArmAwayButtonConfig(int partNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
-  char devJson[160];
+  char devJson[192];
 
   snprintf(objId, sizeof(objId), "p%d_arm_away", partNum);
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
@@ -3079,7 +3151,7 @@ void mqttBuildHassArmAwayButtonConfig(int partNum, char* outBuf, size_t bufSize)
 
 void mqttBuildHassTroubleSensorConfig(const char* name, const char* objId, const char* jsonKey, char* outBuf, size_t bufSize) {
   char uniqId[64];
-  char devJson[160];
+  char devJson[192];
 
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
   mqttBuildHassDeviceJson(devJson, sizeof(devJson));
@@ -3097,7 +3169,7 @@ void mqttBuildHassTroubleSensorConfig(const char* name, const char* objId, const
 
 void mqttBuildHassRecreateEntitiesConfig(char* outBuf, size_t bufSize) {
   char uniqId[64];
-  char devJson[160];
+  char devJson[192];
 
   mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "recreate_entities");
   mqttBuildHassDeviceJson(devJson, sizeof(devJson));
@@ -3120,7 +3192,6 @@ void mqttProcessHassDiscovery() {
 
 
   char topicBuf[128];
-  char cfgBuf[640];
   char objId[24];
 
   // Steps 0..7: Partitions 1..8 (+ Stay Profile 1..4 buttons for active partitions)
@@ -3140,19 +3211,19 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "alarm_control_panel", objId);
 
     if (hasZones) {
-      mqttBuildHassPartitionConfig(p, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassPartitionConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
       snprintf(objId, sizeof(objId), "p%d_arm_away", p);
       mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
-      mqttBuildHassArmAwayButtonConfig(p, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassArmAwayButtonConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
       for (int prof = 1; prof <= 4; prof++) {
         snprintf(objId, sizeof(objId), "p%d_stay%d", p, prof);
         mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
-        mqttBuildHassStayButtonConfig(p, prof, cfgBuf, sizeof(cfgBuf));
-        mqttClient.publish(topicBuf, cfgBuf, true);
+        mqttBuildHassStayButtonConfig(p, prof, mqttJsonBuf, sizeof(mqttJsonBuf));
+        mqttClient.publish(topicBuf, mqttJsonBuf, true);
       }
     } else {
       mqttClient.publish(topicBuf, "", true);
@@ -3162,8 +3233,8 @@ void mqttProcessHassDiscovery() {
     snprintf(objId, sizeof(objId), "p%d_status", p);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", objId);
     if (hasZones) {
-      mqttBuildHassPartitionStatusConfig(p, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassPartitionStatusConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
     } else {
       mqttClient.publish(topicBuf, "", true);
     }
@@ -3184,8 +3255,8 @@ void mqttProcessHassDiscovery() {
     snprintf(objId, sizeof(objId), "z%d", z);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", objId);
     if (isConfigured) {
-      mqttBuildHassZoneSensorConfig(z, zn.zoneName, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassZoneSensorConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
     } else {
       mqttClient.publish(topicBuf, "", true);
     }
@@ -3193,8 +3264,8 @@ void mqttProcessHassDiscovery() {
     snprintf(objId, sizeof(objId), "z%d_byp", z);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "switch", objId);
     if (isConfigured) {
-      mqttBuildHassZoneBypassConfig(z, zn.zoneName, cfgBuf, sizeof(cfgBuf));
-      mqttClient.publish(topicBuf, cfgBuf, true);
+      mqttBuildHassZoneBypassConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
     } else {
       mqttClient.publish(topicBuf, "", true);
     }
@@ -3206,8 +3277,8 @@ void mqttProcessHassDiscovery() {
   // Step 72: Global Push Info / Last Event sensor (DL & DR)
   if (mqttHassDiscoveryStep == 72) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", "last_event");
-    mqttBuildHassLastEventConfig(cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassLastEventConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
@@ -3217,20 +3288,20 @@ void mqttProcessHassDiscovery() {
   // Step 73: System Trouble binary_sensors (AC, Battery, Siren, Tamper)
   if (mqttHassDiscoveryStep == 73) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_ac");
-    mqttBuildHassTroubleSensorConfig("AC Trouble", "tr_ac", "ac", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("AC Trouble", "tr_ac", "ac", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_battery");
-    mqttBuildHassTroubleSensorConfig("Battery Trouble", "tr_battery", "battery", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("Battery Trouble", "tr_battery", "battery", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_siren");
-    mqttBuildHassTroubleSensorConfig("Siren Trouble", "tr_siren", "siren", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("Siren Trouble", "tr_siren", "siren", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_tamper");
-    mqttBuildHassTroubleSensorConfig("Tamper Trouble", "tr_tamper", "tamper", cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassTroubleSensorConfig("Tamper Trouble", "tr_tamper", "tamper", mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
@@ -3240,8 +3311,8 @@ void mqttProcessHassDiscovery() {
   // Step 74: Configuration utility button (Recreate Entities -> resync)
   if (mqttHassDiscoveryStep == 74) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", "recreate_entities");
-    mqttBuildHassRecreateEntitiesConfig(cfgBuf, sizeof(cfgBuf));
-    mqttClient.publish(topicBuf, cfgBuf, true);
+    mqttBuildHassRecreateEntitiesConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
@@ -3256,30 +3327,6 @@ void mqttProcessHassDiscovery() {
   mqttHassDiscoveryStep  = 0;
   toTelnetClientSendLog("MQTT: Home Assistant discovery configs published.");
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -3375,6 +3422,21 @@ void utilSetPendingAction(int zoneNum, bool setBypass) {
 }
 
 
+// Overload 3: PGM / Output Activation actions (0=Off, 1=On, 2=Pulse)
+void utilSetPendingAction(int pgmNum, byte actionCode) {
+  memset(&pendingAction, 0, sizeof(PanelPendingAction));
+
+  const char* actionLabel = "Pulse";
+  if (actionCode == PanelTxProtocol::PgmOutputCommandFrame::ActionOn) {
+    actionLabel = "Turn On";
+  } else if (actionCode == PanelTxProtocol::PgmOutputCommandFrame::ActionOff) {
+    actionLabel = "Turn Off";
+  }
+
+  snprintf(pendingAction.action, sizeof(pendingAction.action),
+           "%s PGM %d", actionLabel, pgmNum);
+}
+
 
 void utilFormatZoneLabel(int zoneNum, char* outBuf, size_t bufSize) {
   if (outBuf == NULL || bufSize == 0) return;
@@ -3454,6 +3516,22 @@ void utilLogRawFrame(const char* direction, const byte* frame, int frameSize) {
 //  11. TELNET SERVER & DIAGNOSTIC CLI
 // ============================================================================
 
+#ifdef DEBUG_MODE
+
+
+constexpr uint16_t telnetPort = 23;
+WiFiServer telnetServer(telnetPort);
+WiFiClient telnetClient;
+
+
+void initTelnetServer() {
+  telnetQuietMode = false;
+  telnetServer.begin();
+  telnetServer.setNoDelay(true); 
+}
+
+
+
 void utilMaintainTelnetServer() {
   // 1. Guard Gate: Only run if a new client is actively knocking on the network door
   if (!telnetServer.hasClient()) {
@@ -3468,7 +3546,7 @@ void utilMaintainTelnetServer() {
   }
   
   // 3. Capture the fresh incoming client network socket handle completely in-place
-  telnetClient = telnetServer.available();
+  telnetClient = compatAcceptTelnetClient(telnetServer);
   telnetClient.flush(); // Clear out the pipeline text buffers instantly
 
   // 4. Dispatch a clean welcome banner so you know your terminal session is active
@@ -3843,31 +3921,25 @@ void toTelnetPrintProfiles() {
 
 
 void toTelnetPrintMemory() {
-  uint32_t freeHeap   = ESP.getFreeHeap();
-  uint32_t maxBlock   = ESP.getMaxFreeBlockSize();
-  uint8_t  fragPct    = ESP.getHeapFragmentation();
-  uint32_t freeStack  = ESP.getFreeContStack(); // Out of 4096 bytes total stack
-
-  // Approximate total usable user heap on ESP8266 (~48 KB = 49152 bytes)
-  constexpr uint32_t approxTotalHeap = 49152;
-  uint8_t heapUsedPct  = (freeHeap < approxTotalHeap) ? (((approxTotalHeap - freeHeap) * 100) / approxTotalHeap) : 0;
-  uint8_t stackUsedPct = (freeStack < 4096) ? (((4096 - freeStack) * 100) / 4096) : 0;
+  CompatMemoryStats m = compatGetMemoryStats();
 
   char line[128];
-  toTelnetClientSendLog("--- ESP8266 MEMORY & STACK ---");
-
-  snprintf(line, sizeof(line), "Heap:  %u B free (~%u%% used) | Max Block: %u B | Frag: %u%%",
-           freeHeap, heapUsedPct, maxBlock, fragPct);
+  snprintf(line, sizeof(line), "--- %s MEMORY & STACK ---", compatGetChipName());
   toTelnetClientSendLog(line);
 
-  snprintf(line, sizeof(line), "Stack: %u B free / 4096 B (%u%% used)",
-           freeStack, stackUsedPct);
+  snprintf(line, sizeof(line), "Heap:  %u B free (~%u%% used) | Max Block: %u B | Frag: %u%%",
+           m.freeHeap, m.heapUsedPct, m.maxBlock, m.fragPct);
+  toTelnetClientSendLog(line);
+
+  snprintf(line, sizeof(line), "Stack: %u B free / %u B (%u%% used)",
+           m.freeStack, m.totalStack, m.stackUsedPct);
   toTelnetClientSendLog(line);
 
   snprintf(line, sizeof(line), "Flash: %u B sketch used / %u B free | CPU: %u MHz | Uptime: %lu s",
            ESP.getSketchSize(), ESP.getFreeSketchSpace(), ESP.getCpuFreqMHz(), millis() / 1000);
   toTelnetClientSendLog(line);
 }
+
 
 
 void utilCliFormatEspTime(char* outBuf, size_t bufSize) {
@@ -3926,3 +3998,19 @@ void utilLogSystemState() {
   snprintf(logBuf, sizeof(logBuf), "System State: %s", stateName);
   toTelnetClientSendLog(logBuf);
 }
+
+
+
+
+#else
+
+
+  inline void initTelnetServer() {}
+  inline void utilMaintainTelnetServer() {}
+  inline void fromTelnetProcessCommands() {}
+  inline void toTelnetClientSendLog(const char* msg) { (void)msg; }
+  inline bool telnetActive() { return false; }
+
+
+
+#endif
