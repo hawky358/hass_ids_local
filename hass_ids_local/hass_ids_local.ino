@@ -727,6 +727,18 @@ WiFiUDP ntpUDP;
 NTPClient timeClient(ntpUDP, ntpServerName);
 
 
+
+// ----------------------------------------------------------------------------
+//  Debugging memory tracker
+// ----------
+
+static uint32_t minFreeHeap = 0xFFFFFFFF, minMaxBlock = 0xFFFFFFFF;
+static unsigned long lastHeapCheckMs = 0;
+
+
+
+
+
 // ============================================================================
 //  4. INITIALIZATION & MAIN LOOP
 // ============================================================================
@@ -3697,23 +3709,20 @@ void initTelnetServer() {
 
 
 void utilMaintainTelnetServer() {
-  // 1. Guard Gate: Only run if a new client is actively knocking on the network door
+
   if (!telnetServer.hasClient()) {
     return;
   }
 
-  // 2. SMART VERIFICATION GATE: 
-  // Only stop the old session handle if it has actually disconnected or timed out!
-  // If the old session is still alive and running happily, we ignore the intruder.
+
   if (telnetClient && !telnetClient.connected()) {
     telnetClient.stop();
   }
   
-  // 3. Capture the fresh incoming client network socket handle completely in-place
+
   telnetClient = compatAcceptTelnetClient(telnetServer);
   telnetClient.flush(); // Clear out the pipeline text buffers instantly
 
-  // 4. Dispatch a clean welcome banner so you know your terminal session is active
   toTelnetClientSendLog("==================================================");
   toTelnetClientSendLog("  IDS x64 BUS BRIDGE - WEMOS NETWORK TERMINAL     ");
   toTelnetClientSendLog("==================================================");
@@ -4085,6 +4094,7 @@ void toTelnetPrintProfiles() {
 
 
 void toTelnetPrintMemory() {
+  utilTrackHeap(millis());
   CompatMemoryStats m = compatGetMemoryStats();
 
   char line[128];
@@ -4095,6 +4105,10 @@ void toTelnetPrintMemory() {
            m.freeHeap, m.heapUsedPct, m.maxBlock, m.fragPct);
   toTelnetClientSendLog(line);
 
+  snprintf(line, sizeof(line), "Min:   %u B free | Min Max Block: %u B",
+           minFreeHeap, minMaxBlock);
+  toTelnetClientSendLog(line);
+
   snprintf(line, sizeof(line), "Stack: %u B free / %u B (%u%% used)",
            m.freeStack, m.totalStack, m.stackUsedPct);
   toTelnetClientSendLog(line);
@@ -4103,6 +4117,7 @@ void toTelnetPrintMemory() {
            ESP.getSketchSize(), ESP.getFreeSketchSpace(), ESP.getCpuFreqMHz(), millis() / 1000);
   toTelnetClientSendLog(line);
 }
+
 
 
 
@@ -4166,6 +4181,20 @@ void utilLogSystemState() {
 
 
 
+void utilTrackHeap(unsigned long now) {
+  if (now - lastHeapCheckMs < 1000) return; // once a second is plenty
+  lastHeapCheckMs = now;
+
+  CompatMemoryStats m = compatGetMemoryStats();
+  if (m.freeHeap < minFreeHeap) minFreeHeap = m.freeHeap;
+  if (m.maxBlock < minMaxBlock) minMaxBlock = m.maxBlock;
+}
+
+
+
+
+
+
 #else
 
 
@@ -4174,7 +4203,7 @@ void utilLogSystemState() {
   inline void fromTelnetProcessCommands() {}
   inline void toTelnetClientSendLog(const char* msg) { (void)msg; }
   inline bool telnetActive() { return false; }
-
+  inline void utilTrackHeap(unsigned long now)
 
 
 #endif
