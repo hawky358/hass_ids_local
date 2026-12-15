@@ -24,5 +24,11 @@ constexpr char hass_node_id_suffix[] = "alarm";     //This is a suffix which wil
 constexpr char hass_friendly_name_suffix[] = "home";          // This is the suffix to the friendly name that you'll see for example ids_local_home
 
 
+// Optional: Comma-separated list of PGMs to expose in Home Assistant
+// Format: "number:Name" (defaults to Pulse) or "number:Name:latch"
+// Leave empty ("") if you do not use any PGM outputs.
+constexpr const char userPgmOutputs[] = "4:Outside Light:latch, 5:Garage:pulse";
+
+
 constexpr char ntpServerName[]  = "0.za.pool.ntp.org"; 
 constexpr char posixTimezone[]  = "SAST-2";

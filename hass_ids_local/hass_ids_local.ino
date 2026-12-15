@@ -513,6 +513,14 @@ struct StayProfileZones {
 };
 
 
+struct PgmOutputStatus {
+  bool configured;
+  bool isPulse;   // true = Pulse (default), false = Latch
+  bool isOn;      // Latched state (always stays false in Pulse mode so switch bounces back)
+  char name[24];
+};
+
+
 struct AlarmPanelStatus {
   PanelDateTime panelClock;
   byte initStatusByte;
@@ -524,6 +532,8 @@ struct AlarmPanelStatus {
   ZoneStatus zones[65];               // 1-indexed: zones[1] corresponds to Zone 1 (index 0 unused)
   PartitionStatus partitions[9];      // 1-indexed: partitions[1] corresponds to Partition 1 (index 0 unused)
   StayProfileZones stayProfiles[5];   // 1-indexed: stayProfiles[1] corresponds to Stay Profile 1 (index 0 unused)
+  PgmOutputStatus pgms[17]; // 1-based indexing (1..16)
+
 };
 
 
@@ -555,7 +565,6 @@ struct PanelPendingAction {
   char action[64]; // Set when command is sent (e.g., "Arm Partition 1", "Bypass Zone 12")
   char error[64];  // Set only if the panel rejects it (e.g., "Not ready or not allowed")
 };
-
 
 
 
@@ -730,6 +739,7 @@ void setup() {
   initTelnetServer();
   initTimeSyncService();
   initPanelBusSerial();
+  initPgmOutputConfigs();
 }
 
 
@@ -790,6 +800,63 @@ void initMqttService() {
   mqttClient.setSocketTimeout(2);
   espClient.setTimeout(1500);
 }
+
+
+void initPgmOutputConfigs() {
+  for (int i = 1; i <= 16; i++) {
+    currentPanelStatus.pgms[i].configured = false;
+    currentPanelStatus.pgms[i].isPulse    = true;
+    currentPanelStatus.pgms[i].isOn       = false;
+    currentPanelStatus.pgms[i].name[0]    = '\0';
+  }
+
+  if (userPgmOutputs[0] == '\0') return;
+
+  char scratch[256];
+  strlcpy(scratch, userPgmOutputs, sizeof(scratch));
+
+  char* entry = strtok(scratch, ",");
+  while (entry != NULL) {
+    while (*entry == ' ' || *entry == '\t') entry++;
+    char* colon1 = strchr(entry, ':');
+    if (colon1 != NULL) {
+      *colon1 = '\0';
+      int num = atoi(entry);
+      char* name = colon1 + 1;
+      while (*name == ' ' || *name == '\t') name++;
+
+      // Check for optional second colon (":latch" or ":pulse")
+      bool isPulseMode = true;
+      char* colon2 = strchr(name, ':');
+      if (colon2 != NULL) {
+        *colon2 = '\0';
+        char* modeStr = colon2 + 1;
+        while (*modeStr == ' ' || *modeStr == '\t') modeStr++;
+        size_t mLen = strlen(modeStr);
+        while (mLen > 0 && (modeStr[mLen - 1] == ' ' || modeStr[mLen - 1] == '\t')) {
+          modeStr[--mLen] = '\0';
+        }
+        if (strcasecmp(modeStr, "latch") == 0) {
+          isPulseMode = false;
+        }
+      }
+
+      // Trim trailing whitespace on name
+      size_t len = strlen(name);
+      while (len > 0 && (name[len - 1] == ' ' || name[len - 1] == '\t')) {
+        name[--len] = '\0';
+      }
+
+      if (num >= 1 && num <= 16 && name[0] != '\0') {
+        currentPanelStatus.pgms[num].configured = true;
+        currentPanelStatus.pgms[num].isPulse    = isPulseMode;
+        strlcpy(currentPanelStatus.pgms[num].name, name, sizeof(currentPanelStatus.pgms[num].name));
+      }
+    }
+    entry = strtok(NULL, ",");
+  }
+}
+
 
 
 // ============================================================================
@@ -2640,25 +2707,56 @@ bool systemProcessCommand(const char* rawCommand) {
   }
 
   if (strcmp(cmd, "pgm") == 0) {
-  if (argc < 3) return false;
-  int pgmNum = atoi(argv[1]);
-  if (pgmNum < 1 || pgmNum > 16) return false;
+    if (argc < 3) return false;
+    int pgmNum = atoi(argv[1]);
+    if (pgmNum < 1 || pgmNum > 16) return false;
 
-  byte actionCode = 0xFF;
-  if (strcmp(argv[2], "off") == 0) {
-    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOff;
-  } else if (strcmp(argv[2], "on") == 0) {
-    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOn;
-  } else if (strcmp(argv[2], "pulse") == 0) {
-    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionPulse;
-  } else {
-    return false;
+    PgmOutputStatus& pgm = currentPanelStatus.pgms[pgmNum];
+
+    // Home Assistant switch commands: "pgm <n> trigger_on|trigger_off"
+    if (strcmp(argv[2], "trigger_on") == 0) {
+      if (pgm.isPulse) {
+        toPanelSendPgmOutputCommand(pgmNum, PanelTxProtocol::PgmOutputCommandFrame::ActionPulse, armPin);
+        pgm.isOn = false;
+      } else {
+        toPanelSendPgmOutputCommand(pgmNum, PanelTxProtocol::PgmOutputCommandFrame::ActionOn, armPin);
+        pgm.isOn = true;
+      }
+      mqttQuickStatusDirty = true;
+      return true;
+    }
+
+    if (strcmp(argv[2], "trigger_off") == 0) {
+      if (!pgm.isPulse) {
+        toPanelSendPgmOutputCommand(pgmNum, PanelTxProtocol::PgmOutputCommandFrame::ActionOff, armPin);
+      }
+      pgm.isOn = false;
+      mqttQuickStatusDirty = true;
+      return true;
+    }
+
+    // Direct CLI / MQTT commands: "pgm <n> <on|off|pulse> [pin]"
+    byte actionCode = 0xFF;
+    if (strcmp(argv[2], "off") == 0) {
+      actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOff;
+      pgm.isOn = false;
+    } else if (strcmp(argv[2], "on") == 0) {
+      actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOn;
+      pgm.isOn = !pgm.isPulse;
+    } else if (strcmp(argv[2], "pulse") == 0) {
+      actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionPulse;
+      pgm.isOn = false;
+    } else {
+      return false;
+    }
+
+    const char* pinToUse = (argc >= 4) ? argv[3] : armPin;
+    toPanelSendPgmOutputCommand(pgmNum, actionCode, pinToUse);
+    mqttQuickStatusDirty = true;
+    return true;
   }
 
-  const char* pinToUse = (argc >= 4) ? argv[3] : armPin;
-  toPanelSendPgmOutputCommand(pgmNum, actionCode, pinToUse);
-  return true;
-}
+
 
 
 
@@ -2801,9 +2899,28 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
   pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "tamper", 3);
 
   if ((size_t)pos < bufSize) {
-    snprintf(outBuf + pos, bufSize - pos, "}}");
+    pos += snprintf(outBuf + pos, bufSize - pos, "},\"pgms\":[");
   }
+
+  bool firstPgm = true;
+  for (int i = 1; i <= 16; i++) {
+    if (!currentPanelStatus.pgms[i].configured) continue;
+    if ((size_t)pos < bufSize) {
+      pos += snprintf(outBuf + pos, bufSize - pos,
+                      "%s{\"id\":%d,\"state\":\"%s\"}",
+                      firstPgm ? "" : ",",
+                      i,
+                      currentPanelStatus.pgms[i].isOn ? "ON" : "OFF");
+      firstPgm = false;
+    }
+  }
+
+  if ((size_t)pos < bufSize) {
+    snprintf(outBuf + pos, bufSize - pos, "]}");
+  }
+
 }
+
 
 
 void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
@@ -3185,6 +3302,29 @@ void mqttBuildHassRecreateEntitiesConfig(char* outBuf, size_t bufSize) {
 }
 
 
+void mqttBuildHassPgmSwitchConfig(int pgmNum, const char* pgmName, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[24];
+  char devJson[192];
+
+  snprintf(objId, sizeof(objId), "pgm%d", pgmNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"%s\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\","
+           "\"val_tpl\":\"{%% set p = (value_json.pgms | selectattr('id', 'equalto', %d) | list | first | default({'state':'OFF'})) %%}{{ p.state }}\","
+           "\"stat_on\":\"ON\",\"stat_off\":\"OFF\","
+           "\"cmd_t\":\"%s\",\"pl_on\":\"pgm %d trigger_on\",\"pl_off\":\"pgm %d trigger_off\","
+           "\"icon\":\"mdi:electric-switch\",\"avty_t\":\"%s\",%s}",
+           pgmName, uniqId,
+           topic_alarm_status, pgmNum,
+           topic_alarm_commands, pgmNum, pgmNum,
+           topic_alarm_avail, devJson);
+}
+
+
 void mqttProcessHassDiscovery() {
   if (!mqttHassDiscoveryDirty || !mqttClient.connected()) {
     return;
@@ -3313,6 +3453,29 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", "recreate_entities");
     mqttBuildHassRecreateEntitiesConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
     mqttClient.publish(topicBuf, mqttJsonBuf, true);
+
+    mqttHassDiscoveryStep++;
+    return;
+  }
+
+  // Steps 75..90: PGM Outputs 1..16 (Switch for configured PGMs)
+  if (mqttHassDiscoveryStep < 91) {
+    int pgmNum = (mqttHassDiscoveryStep - 75) + 1;
+    const PgmOutputStatus& pgm = currentPanelStatus.pgms[pgmNum];
+
+    snprintf(objId, sizeof(objId), "pgm%d", pgmNum);
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "switch", objId);
+    if (pgm.configured) {
+      mqttBuildHassPgmSwitchConfig(pgmNum, pgm.name, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    } else {
+      mqttClient.publish(topicBuf, "", true);
+    }
+
+    // Clear legacy pgm<n>_mode select entities from Home Assistant
+    snprintf(objId, sizeof(objId), "pgm%d_mode", pgmNum);
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "select", objId);
+    mqttClient.publish(topicBuf, "", true);
 
     mqttHassDiscoveryStep++;
     return;
