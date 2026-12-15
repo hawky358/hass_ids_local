@@ -440,6 +440,32 @@ namespace PanelTxProtocol {
   }
 
 
+
+
+    namespace PgmOutputCommandFrame {
+    constexpr byte MsgType          = 0x57; // 'W' (Write Request)
+    constexpr byte CommandType      = 0x41; // 'A'
+    constexpr byte CommandCode      = 0x4F; // 'O' (Activate Output / PGM)
+    constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
+
+    // DATA LAYER COMPONENT OFFSETS
+    constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
+    constexpr int OutputOffset      = 12;   // Index for the 0-based PGM output target byte (0x00 = PGM 1)
+    constexpr int ActionOffset      = 13;   // Index for the PGM action mode (0x00=Off, 0x01=On, 0x02=Pulse)
+    constexpr int TotalFrameSize    = 17;   // S + W + SEQ + LEN + A + O + 6 PIN + Output + Action + VAL + CHK + 'd'
+
+    // ACTION MODES
+    
+    constexpr byte ActionOn         = 0x00;
+    constexpr byte ActionOff        = 0x01;
+    constexpr byte ActionPulse      = 0x02;
+  }
+
+
+
+
+
+
 }
 
 
@@ -1422,6 +1448,28 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
   utilScramblePin(txBuffer, PanelTxProtocol::BypassCommandFrame::PinStartOffset, rawPin);
 
   utilSetPendingAction(zoneNum, setBypass);
+  utilFinaliseFrame(txBuffer);
+  toPanelSendData(txBuffer);
+}
+
+
+void toPanelSendPgmOutputCommand(int pgmNum, byte actionCode, const char* rawPin) {
+  if (rawPin == NULL) return;
+  if (pgmNum < 1 || pgmNum > 16) return;
+
+  toPanelQueueAuthChallenge();
+
+  byte txBuffer[panelTXBufferSize]; // Light stack space allocation with zero overhead
+  txBuffer[PanelTxProtocol::Common::SofMarkerOffset]          = PanelTxProtocol::Common::SofMarker;
+  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]            = PanelTxProtocol::PgmOutputCommandFrame::MsgType;
+  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset]      = PanelTxProtocol::PgmOutputCommandFrame::PayloadLength;
+  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]        = PanelTxProtocol::PgmOutputCommandFrame::CommandType;
+  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]        = PanelTxProtocol::PgmOutputCommandFrame::CommandCode;
+  txBuffer[PanelTxProtocol::PgmOutputCommandFrame::OutputOffset] = pgmNum - 1;
+  txBuffer[PanelTxProtocol::PgmOutputCommandFrame::ActionOffset] = actionCode;
+  utilScramblePin(txBuffer, PanelTxProtocol::PgmOutputCommandFrame::PinStartOffset, rawPin);
+
+  utilSetPendingAction(pgmNum, actionCode);
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
 }
@@ -2594,7 +2642,37 @@ bool systemProcessCommand(const char* rawCommand) {
     return true;
   }
 
+  if (strcmp(cmd, "pgm") == 0) {
+  if (argc < 3) return false;
+  int pgmNum = atoi(argv[1]);
+  if (pgmNum < 1 || pgmNum > 16) return false;
+
+  byte actionCode = 0xFF;
+  if (strcmp(argv[2], "off") == 0) {
+    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOff;
+  } else if (strcmp(argv[2], "on") == 0) {
+    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOn;
+  } else if (strcmp(argv[2], "pulse") == 0) {
+    actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionPulse;
+  } else {
+    return false;
+  }
+
+  const char* pinToUse = (argc >= 4) ? argv[3] : armPin;
+  toPanelSendPgmOutputCommand(pgmNum, actionCode, pinToUse);
+  return true;
+}
+
+
+
   return false;
+
+
+
+
+
+
+
 }
 
 
@@ -3346,6 +3424,21 @@ void utilSetPendingAction(int zoneNum, bool setBypass) {
            "%s %s", setBypass ? "Bypass" : "Unbypass", zoneLabel);
 }
 
+
+// Overload 3: PGM / Output Activation actions (0=Off, 1=On, 2=Pulse)
+void utilSetPendingAction(int pgmNum, byte actionCode) {
+  memset(&pendingAction, 0, sizeof(PanelPendingAction));
+
+  const char* actionLabel = "Pulse";
+  if (actionCode == PanelTxProtocol::PgmOutputCommandFrame::ActionOn) {
+    actionLabel = "Turn On";
+  } else if (actionCode == PanelTxProtocol::PgmOutputCommandFrame::ActionOff) {
+    actionLabel = "Turn Off";
+  }
+
+  snprintf(pendingAction.action, sizeof(pendingAction.action),
+           "%s PGM %d", actionLabel, pgmNum);
+}
 
 
 void utilFormatZoneLabel(int zoneNum, char* outBuf, size_t bufSize) {
