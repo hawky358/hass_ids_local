@@ -1559,15 +1559,15 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
     finalFrameSize = utilCalculateFrameSize(txBuffer);
   }
   if (finalFrameSize <= 0) return;
+  if (finalFrameSize > panelTXBufferSize) return;
+  
   panelEngineWaitForBusIdle();
 
   utilLogRawFrame("--> toPANEL: ", txBuffer, finalFrameSize);
 
   panelBusSerial.write(txBuffer, finalFrameSize);
 
-  if (txBuffer[0] == PanelTxProtocol::Common::SofMarker) { 
-    waitingForPanelResponse = true;
-  }
+  waitingForPanelResponse = true;
   lastFrameSentTimeMs = millis();
 }
 
