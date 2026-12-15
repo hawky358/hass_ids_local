@@ -766,6 +766,7 @@ void initHardwarePins() {
 
 
 void initWiFiNetwork() {
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.begin(wifi_ssid, wifi_password); 
 }
