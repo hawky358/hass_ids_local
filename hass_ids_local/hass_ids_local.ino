@@ -1560,7 +1560,7 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
   }
   if (finalFrameSize <= 0) return;
   if (finalFrameSize > panelTXBufferSize) return;
-  
+
   panelEngineWaitForBusIdle();
 
   utilLogRawFrame("--> toPANEL: ", txBuffer, finalFrameSize);
@@ -2288,6 +2288,19 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
       snprintf(outEvent.summary, sizeof(outEvent.summary),
                "Partition %d Alarm Restored - %s", partNum, zoneLabel);
+      break;
+    }
+
+
+    case 0x07: { // Partition Zone Bypassed on Arm
+      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int zoneNum = outEvent.eventState + 1;
+      outEvent.partitionNumber = partNum;
+      outEvent.zoneNumber      = zoneNum;
+      char zoneLabel[32];
+      utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Partition %d Armed with %s Bypassed", partNum, zoneLabel);
       break;
     }
 
