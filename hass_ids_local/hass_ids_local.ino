@@ -417,9 +417,9 @@ namespace PanelTxProtocol {
     constexpr byte CommandType      = 0x41; // 'A'
     constexpr byte CommandCode      = 0x4F; // 'O' (Activate Output / PGM)
     constexpr byte PayloadLength    = 0x0A; 
-    constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
-    constexpr int OutputOffset      = 12;   // Index for the 0-based PGM output target byte (0x00 = PGM 1)
-    constexpr int ActionOffset      = 13;   // Index for the PGM action mode (0x00=Off, 0x01=On, 0x02=Pulse)
+    constexpr int PinStartOffset    = 6; 
+    constexpr int OutputOffset      = 12; 
+    constexpr int ActionOffset      = 13;  
 
     // ACTION MODES
     
@@ -568,7 +568,6 @@ enum class PanelResponseType {
   AuthSuccess,                // 41 01 ('A', 0x01) response
   AuthRejected,               // 41 ('A') [other] response
   LogCleared,                 // 57 44 4C ('W''D''L') response
-  MalformedFrame,
   UnknownRejection,
   Invalid,
   UnknownResponse,
@@ -736,6 +735,7 @@ void loop() {
   panelEngineMessageHandler(now);
   mqttProcessHassDiscovery();
   panelEnginePanelLinkWatchdog(now);
+  utilTrackHeap(now);
 }
 
 
@@ -1894,7 +1894,6 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       return PanelResponseType::AlertEvent;
     } 
     
-    return PanelResponseType::MalformedFrame;
   }
 
 
