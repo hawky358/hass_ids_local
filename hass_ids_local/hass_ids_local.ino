@@ -535,6 +535,7 @@ struct AlarmPanelStatus {
   PartitionStatus partitions[9];      // 1-indexed: partitions[1] corresponds to Partition 1 (index 0 unused)
   StayProfileZones stayProfiles[5];   // 1-indexed: stayProfiles[1] corresponds to Stay Profile 1 (index 0 unused)
   PgmOutputStatus pgms[17]; // 1-based indexing (1..16)
+  bool panelLinkUp;
 
 };
 
@@ -644,6 +645,8 @@ constexpr unsigned long authTimeoutMs = 250;
 constexpr unsigned long discoveryIntervalMs = 2000;
 constexpr unsigned long heartbeatIntervalMs = 250;
 constexpr unsigned long stateWatchDogTimeoutMs = 30000;
+constexpr unsigned long panelLinkWatchdogCheckIntervalMs = 1000;
+constexpr unsigned long panelLinkTimeoutMs = 15000; 
 
 // ----------------------------------------------------------------------------
 //  Bus Runtime & State Machine Tracking
@@ -769,6 +772,7 @@ void loop() {
   mqttMaintainConnection(now);
   panelEngineMessageHandler(now);
   mqttProcessHassDiscovery();
+  panelEnginePanelLinkWatchdog(now);
 }
 
 
@@ -953,6 +957,26 @@ void panelEngineStateWatchdog(unsigned long now) {
       stateEnteredMs = now;
     }
   }
+}
+
+
+void panelEnginePanelLinkWatchdog(unsigned long now) {
+  static unsigned long lastPanelWatchdogCheckMs = 0;
+
+  if (now - lastPanelWatchdogCheckMs < panelLinkWatchdogCheckIntervalMs) return;
+  lastPanelWatchdogCheckMs = now;
+
+  // Wait until at least one byte has been received from the panel after boot
+  if (lastByteReceivedTimeMs == 0) return;
+
+  bool up = (now - lastByteReceivedTimeMs < panelLinkTimeoutMs);
+  if (up == currentPanelStatus.panelLinkUp) return;
+
+  currentPanelStatus.panelLinkUp = up;
+  mqttQuickStatusDirty = true;
+
+  toTelnetClientSendLog(up ? "PANEL: Serial link to panel established/restored."
+                           : "PANEL: WARNING - Serial link to panel lost!");
 }
 
 
@@ -1691,7 +1715,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         panelClockCheckIntervalMs = postSyncPanelClockCheckIntervalMs;
       }
       currentSystemState = SystemState::Heartbeat;
-      postAuthReturnState = currentSystemState;
       break;
     }
 
@@ -2637,7 +2660,7 @@ bool systemProcessCommand(const char* rawCommand) {
     return false;
   }
 
-  char scratch[96];
+  char scratch[128];
   strlcpy(scratch, rawCommand, sizeof(scratch));
 
   char* argv[5] = { NULL, NULL, NULL, NULL, NULL };
@@ -2790,12 +2813,17 @@ void mqttMaintainConnection(unsigned long now) {
       mqttLastReconnectAttemptMs = millis();
 
       if (ok) {
+
+        if (!mqttClient.subscribe(topic_alarm_commands)) {
+          toTelnetClientSendLog("MQTT: WARNING - Failed to subscribe to command topic, disconnecting...");
+          mqttClient.disconnect();
+          return;
+        }
+
         retryDelayMs = mqttReconnectIntervalMs;
         toTelnetClientSendLog("MQTT: Connected to broker.");
         mqttClient.publish(topic_alarm_avail, "online", true);
-        mqttClient.subscribe(topic_alarm_commands);
 
-        // Push fresh status & details immediately on reconnect
         mqttQuickStatusDirty      = true;
         mqttDetailStatusDirty     = true;
       } else {
@@ -2846,12 +2874,14 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
 
   int pos = 0;
   pos += snprintf(outBuf + pos, bufSize - pos,
-                  "{\"model\":\"%s\",\"trouble\":{\"ac\":%s,\"battery\":%s,\"siren\":%s,\"tamper\":%s},\"partitions\":[",
+                  "{\"model\":\"%s\",\"panel_link\":%s,\"trouble\":{\"ac\":%s,\"battery\":%s,\"siren\":%s,\"tamper\":%s},\"partitions\":[",
                   currentPanelStatus.panelModelCode,
+                  currentPanelStatus.panelLinkUp ? "true" : "false",
                   currentPanelStatus.hasAcTrouble ? "true" : "false",
                   currentPanelStatus.hasBatteryTrouble ? "true" : "false",
                   currentPanelStatus.hasSirenTrouble ? "true" : "false",
                   currentPanelStatus.hasTamperTrouble ? "true" : "false");
+
 
   bool firstPart = true;
   for (int p = 1; p <= 8; p++) {
@@ -3062,6 +3092,7 @@ void mqttBuildActionErrorJson(const PanelPendingAction& act, char* outBuf, size_
            actionLabel,
            act.error);
 }
+
 
 
 int utilAppendZoneFlagArray(char* outBuf, size_t bufSize, int pos, const char* keyName, int flagType) {
@@ -3322,6 +3353,24 @@ void mqttBuildHassPgmSwitchConfig(int pgmNum, const char* pgmName, char* outBuf,
 }
 
 
+void mqttBuildHassPanelLinkSensorConfig(char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char devJson[192];
+
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "panel_link");
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Panel Link\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ 'ON' if value_json.panel_link else 'OFF' }}\","
+           "\"dev_cla\":\"connectivity\",\"ent_cat\":\"diagnostic\","
+           "\"avty_t\":\"%s\",%s}",
+           uniqId,
+           topic_alarm_status,
+           topic_alarm_avail, devJson);
+}
+
+
 void mqttProcessHassDiscovery() {
   if (!mqttHassDiscoveryDirty || !mqttClient.connected()) {
     return;
@@ -3439,6 +3488,12 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_tamper");
     mqttBuildHassTroubleSensorConfig("Tamper Trouble", "tr_tamper", "tamper", mqttJsonBuf, sizeof(mqttJsonBuf));
     mqttClient.publish(topicBuf, mqttJsonBuf, true);
+
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "panel_link");
+    mqttBuildHassPanelLinkSensorConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+
+
 
     mqttHassDiscoveryStep++;
     return;
