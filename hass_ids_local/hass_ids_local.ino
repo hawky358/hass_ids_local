@@ -2254,15 +2254,12 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       outEvent.stayProfileNumber = 0;
 
       if (partNum >= 1 && partNum <= 8) {
-        currentPanelStatus.partitions[partNum].activeStayProfile = 0;
-        currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         currentPanelStatus.partitions[partNum].isArmed           = false;
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
         currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         utilRecalculateStayBypassedZones();
       }
-      toPanelSendDiscoverPanelStatus();
       snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Disarmed (Away)", partNum);
       break;
     }
@@ -2330,7 +2327,6 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       outEvent.stayProfileNumber = 0;
 
       if (partNum >= 1 && partNum <= 8) {
-        currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         currentPanelStatus.partitions[partNum].isArmed           = false;
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
@@ -2339,7 +2335,6 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       }
 
       snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Disarmed (Stay)", partNum);
-      toPanelSendDiscoverPanelStatus();
       break;
     }
 
@@ -3602,9 +3597,9 @@ void utilRecalculateStayBypassedZones() {
     currentPanelStatus.zones[z].isStayBypassed = stayBypassed;
   }
 
-  if (anyClears) {
-    toPanelSendDiscoverZoneStatus();
-  }
+  // if (anyClears) {
+  //   toPanelSendDiscoverZoneStatus();
+  // }
 }
 
 
