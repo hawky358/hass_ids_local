@@ -2293,7 +2293,6 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
 
     case EventCode::ZoneBypassed: {
       int zoneNum = outEvent.eventTarget + 1;
-      bool isBypassed = (outEvent.eventState == 0x01);
       outEvent.zoneNumber = zoneNum;
       char zoneLabel[32];
       utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
@@ -2554,30 +2553,6 @@ static byte utilFold(unsigned long x) {
   return (byte)x;
 }
 
-void utilApplyChecksums(byte* frame) {
-  int total = utilCalculateFrameSize(frame);
-  if (total < 9 || total > panelTXBufferSize) return; 
-
-  int v = total - 3;
-  unsigned long sum = 0, weighted = 0;
-  for (int j = 1; j < v; j++) {
-    sum      += frame[j];
-    weighted += (unsigned long)frame[j] * (v - j);
-  }
-  frame[v]     = utilFold(sum);
-  frame[v + 1] = utilFold(weighted);
-  frame[v + 2] = PanelTxProtocol::Common::EOFMarker;
-
-}
-
-int utilCalculateFrameSize(const byte* frame) {
-  if (frame == NULL || frame[0] != PanelTxProtocol::Common::SofMarker) return 0;
-  byte embeddedLength = frame[3];
-  int totalFrameSize = embeddedLength + 7;
-
-  return totalFrameSize;
-}
-
 
 void utilCalcChecksums(const byte* frame, int total, byte& val, byte& chk) {
   int v = total - 3;
@@ -2589,6 +2564,30 @@ void utilCalcChecksums(const byte* frame, int total, byte& val, byte& chk) {
   val = utilFold(sum);
   chk = utilFold(weighted);
 }
+
+
+void utilApplyChecksums(byte* frame) {
+  int total = utilCalculateFrameSize(frame);
+  if (total < 9 || total > panelTXBufferSize) return;
+
+  byte val = 0, chk = 0;
+  utilCalcChecksums(frame, total, val, chk);
+
+  int v = total - 3;
+  frame[v]     = val;
+  frame[v + 1] = chk;
+  frame[v + 2] = PanelTxProtocol::Common::EOFMarker;
+}
+
+int utilCalculateFrameSize(const byte* frame) {
+  if (frame == NULL || frame[0] != PanelTxProtocol::Common::SofMarker) return 0;
+  byte embeddedLength = frame[3];
+  int totalFrameSize = embeddedLength + 7;
+
+  return totalFrameSize;
+}
+
+
 
 
 bool utilIsIncomingFrameValid(const byte* f, int total) {
@@ -2807,7 +2806,6 @@ void mqttOnMessageReceived(char* topic, byte* payload, unsigned int length) {
   }
 
   char logBuf[160];
-  snprintf(logBuf, sizeof(logBuf), "fromMQTT: Executed '%s'", cmdBuf);
   if (systemProcessCommand(cmdBuf)) {
     snprintf(logBuf, sizeof(logBuf), "fromMQTT: Executed '%s'", cmdBuf);
   } else {
