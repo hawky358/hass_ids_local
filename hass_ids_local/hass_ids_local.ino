@@ -232,11 +232,21 @@ namespace PanelRxProtocol { //From panel
 
 
 
-
-
-
-
-
+  namespace DiscoverLogEventCode {
+    constexpr byte PartitionAwayArmed       = 0x00;
+    constexpr byte PartitionStayArmed       = 0x01;
+    constexpr byte PartitionAwayDisarmed    = 0x02;
+    constexpr byte PartitionAlarmCanceled   = 0x03;
+    constexpr byte PartitionAlarmTriggered  = 0x05;
+    constexpr byte PartitionAlarmRestored   = 0x06;
+    constexpr byte ZoneBypassedOnArm        = 0x07;
+    constexpr byte AcMainsPowerFail         = 0x0D;
+    constexpr byte AcMainsPowerRestored     = 0x18;
+    constexpr byte PartitionStayDisarmed    = 0x36;
+    constexpr byte ZoneBypassed             = 0x41;
+    constexpr byte PartitionExitDelay       = 0x55;
+    constexpr byte ZoneUnbypassed           = 0x57;
+  }
 
 
 
@@ -2184,9 +2194,12 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
   outEvent.eventCode   = buffer[PanelRxProtocol::DiscoverLogFrame::EventCodeOffset];
   outEvent.eventTarget = buffer[PanelRxProtocol::DiscoverLogFrame::EventTargetOffset];
   outEvent.eventState  = buffer[PanelRxProtocol::DiscoverLogFrame::EventStateOffset];
+
+  namespace EventCode = PanelRxProtocol::DiscoverLogEventCode;
   mqttQuickStatusDirty = true;
+  
   switch (outEvent.eventCode) {
-    case 0x00: { // Partition Away Armed
+    case EventCode::PartitionAwayArmed: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
@@ -2200,7 +2213,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
-    case 0x01: { // Partition Stay Armed (both initial 0x01 and profile-switch 0x83)
+    case EventCode::PartitionStayArmed: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       int profNum = ((outEvent.eventTarget >> 4) & 0x0F) + 1;
       outEvent.partitionNumber   = partNum;
@@ -2218,7 +2231,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
-    case 0x02: { // Partition Away Disarmed
+    case EventCode::PartitionAwayDisarmed: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
@@ -2234,14 +2247,14 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
-    case 0x03: { // Partition Alarm Canceled / Reset
+    case EventCode::PartitionAlarmCanceled: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       outEvent.partitionNumber = partNum;
       snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Alarm Canceled", partNum);
       break;
     }
 
-    case 0x05: { // Partition Zone Alarm Triggered
+    case EventCode::PartitionAlarmTriggered: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
@@ -2253,7 +2266,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
-    case 0x06: { // Partition Zone Alarm Restored
+    case EventCode::PartitionAlarmRestored: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
@@ -2266,7 +2279,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
 
-    case 0x07: { // Partition Zone Bypassed on Arm
+    case EventCode::ZoneBypassedOnArm: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
@@ -2278,19 +2291,19 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
-    case 0x0D: { // AC Mains Power Fail
+    case EventCode::AcMainsPowerFail: {
       snprintf(outEvent.summary, sizeof(outEvent.summary),
                "AC Mains Power Fail");
       break;
     }
 
-    case 0x18: { // AC Mains Power Restored
+    case EventCode::AcMainsPowerRestored: {
       snprintf(outEvent.summary, sizeof(outEvent.summary),
                "AC Mains Power Restored");
       break;
     }
 
-    case 0x36: { // Partition Stay Disarmed
+    case EventCode::PartitionStayDisarmed: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
@@ -2307,20 +2320,20 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
-    case 0x41: { // Zone Bypass / Unbypass
+    case EventCode::ZoneBypassed: {
       int zoneNum = outEvent.eventTarget + 1;
       bool isBypassed = (outEvent.eventState == 0x01);
       outEvent.zoneNumber = zoneNum;
       char zoneLabel[32];
       utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
       snprintf(outEvent.summary, sizeof(outEvent.summary),
-               "%s %s", zoneLabel, isBypassed ? "Bypassed" : "Unbypassed");
+               "%s Bypassed", zoneLabel);
       break;
     }
 
 
 
-    case 0x55: { // Partition Exit Delay Started
+    case EventCode::PartitionExitDelay: { 
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       outEvent.partitionNumber = partNum;
       snprintf(outEvent.summary, sizeof(outEvent.summary),
@@ -2329,7 +2342,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
 
-    case 0x57: { // Zone Unbypassed
+    case EventCode::ZoneUnbypassed: { 
       int zoneNum = outEvent.eventTarget + 1;
       outEvent.zoneNumber = zoneNum;
       char zoneLabel[32];
