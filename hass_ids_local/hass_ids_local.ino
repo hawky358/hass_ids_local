@@ -18,7 +18,6 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 // (Blue Wire) - HYYP to Panel - D3
 
 
-
 /*
  * ============================================================================
  * INDEXING & DATA STORAGE CONVENTION (CURRENT PANEL STATUS)
@@ -40,10 +39,6 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
  *    application logic.
  * ============================================================================
  */
-
-
-
-
 
 // ============================================================================
 //  1. PROTOCOL DEFINITIONS (INBOUND & OUTBOUND)
@@ -640,7 +635,7 @@ constexpr unsigned long lockTimeoutMs = 300;
 constexpr unsigned long busIdleTimeoutMs = 50;
 constexpr unsigned long authTimeoutMs = 250;
 constexpr unsigned long discoveryIntervalMs = 2000; // Poll aggressively during boot
-constexpr unsigned long heartbeatIntervalMs = 500; // Drive bus check every
+constexpr unsigned long heartbeatIntervalMs = 250; // Drive bus check every
 constexpr unsigned long stateWatchDogTimeoutMs = 30000;
 
 // ----------------------------------------------------------------------------
