@@ -4,9 +4,11 @@
 #include <ArduinoOTA.h>
 #include <PubSubClient.h> 
 #include <sys/time.h>
-#include <ArduinoJson.h>
 #include "secrets.h"
 #include "board_compat.h"
+
+
+
 
 #define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
 

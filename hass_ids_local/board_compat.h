@@ -1,10 +1,8 @@
+#pragma once
 #if defined(ESP8266)
   #include <ESP8266WiFi.h>
   #include <ESP8266mDNS.h>
   #include <SoftwareSerial.h>
-
-    const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
-    const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
 
   SoftwareSerial panelSoftSerial;
   Stream& panelBusSerial = panelSoftSerial;
@@ -21,9 +19,7 @@
   #include <WiFi.h>
   #include <ESPmDNS.h>
 
-  // Default ESP32 UART2 pins (GPIO16 = RX2, GPIO17 = TX2) — override in secrets.h if desired
-    constexpr int fromPanelPin = 16;
-    constexpr int toPanelPin = 17;
+
 
   Stream& panelBusSerial = Serial1;
 

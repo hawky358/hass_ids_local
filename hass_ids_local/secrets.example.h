@@ -5,6 +5,7 @@
  * 3. Do not commit "secrets.h" to Git if you are modifying this (it is already excluded via .gitignore).
  */
 #pragma once
+#include <Arduino.h>
 
 constexpr char wifi_ssid[]      = "<YOUR SSID HERE>";
 constexpr char wifi_password[]  = "<YOUR WIFI PASSWORD HERE>";
@@ -32,3 +33,9 @@ constexpr const char userPgmOutputs[] = "4:Outside Light:latch, 5:Garage:pulse";
 
 constexpr char ntpServerName[]  = "0.za.pool.ntp.org"; 
 constexpr char posixTimezone[]  = "SAST-2";
+
+
+const int fromPanelPin = D4; // Incoming comms from the panel (Purple Line)
+const int toPanelPin   = D3; // Outgoing comms to the panel (Blue Line)
+
+  // Default ESP32 UART2 pins (GPIO16 = RX2, GPIO17 = TX2) — override in secrets.h if desired
