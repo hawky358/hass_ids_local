@@ -419,16 +419,6 @@ namespace PanelTxProtocol {
     constexpr int TotalFrameSize  = 9;    // S + H + SEQ + LEN + A + 02 + VAL + CHK + 'd'
   }
 
- 
-
-  namespace RequestAuthFrame {
-    constexpr byte MsgType       = 0x48; // 'H' (Handshake Status)
-    constexpr byte CommandType   = 0x41; // 'A' (Authorization Category)
-    constexpr byte CommandCode   = 0x01; // Request parameter bit
-    constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize = 9;    // S + H + SEQ + LEN + A + 01 + VAL + CHK + 'd'
-  }
-
 
   namespace BypassCommandFrame {
     constexpr byte MsgType          = 0x57; // 'W' (Write Request)
@@ -1434,20 +1424,6 @@ void toPanelSendAuthChallenge() {
   for (int i = 0; i < PanelTxProtocol::AuthChallengeFrame::KeyLen; i++) {
     txBuffer[PanelTxProtocol::AuthChallengeFrame::KeyStartOffset + i] = hardwareAuthKey[i];
   }
-
-  utilFinaliseFrame(txBuffer);
-  toPanelSendData(txBuffer);
-}
-
-
-void toPanelSendRequestAuth() {
-  byte txBuffer[panelTXBufferSize];
-
-  txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
-  txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::RequestAuthFrame::MsgType;
-  txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::RequestAuthFrame::PayloadLength;
-  txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::RequestAuthFrame::CommandType;
-  txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::RequestAuthFrame::CommandCode;
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
