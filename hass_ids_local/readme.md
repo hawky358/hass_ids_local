@@ -32,15 +32,18 @@ The IDS X-Series requires a 6-digit serial security code programmed in **Install
 
 ## Hardware & Wiring
 
+
 ### Requirements
-* ESP8266 or ESP32 dev board
+* ESP8266 or ESP32 dev board *(developed and tested on ESP8266; ESP32 support is included via `board_compat.h` and compiles cleanly, though hardware-tested feedback on ESP32 is welcome)*
 * **Bidirectional 3.3V ↔ 5V Logic Level Converter (Mandatory)**
-* **Dedicated external 5V / 3.3V power supply for the ESP** (or stepped-down from the panel's `AUX 12V` terminals—**never** from the serial header)
+* **Dedicated external 5V / 3.3V power supply for the ESP** (or stepped-down from the panel's `AUX 12V` terminals—**never** power the ESP board from the serial header VREF pin)
 
 ### Important Hardware Warnings
-* **DO NOT Power the ESP from the Serial Header:** The `5V` pin on the IDS serial header is strictly a **logic voltage reference (`VREF`)** for the logic level converter—not a power rail. Attempting to draw ESP/Wi-Fi current from it will brown out or damage the panel's serial interface.
+* **Verify Serial Header Pinout & `VREF` with a Multimeter:** Before connecting any wires, verify with a multimeter that your panel's serial header matches the `5V` `VREF` and `GND` pins shown below, as board revisions may vary, but this was based on the HYYP module's connections.
+* **DO NOT Power the ESP Board from the Serial Header:** The `5V` pin on the IDS serial header is strictly a **logic voltage reference (`VREF`)** for the logic level converter—not a power rail. Attempting to draw ESP/Wi-Fi current from it will brown out or damage the panel's serial interface.
 * **5V TTL Logic Levels:** The IDS X-Series serial header operates at **5V logic**. Connecting a 3.3V ESP GPIO directly without a logic level converter will damage your board.
 * **Standalone Connection Only:** Connect the ESP directly to the panel's serial port **in place of** the HYYP module. Do **not** Y-split or run this in parallel with an active HYYP module (the UART bus is point-to-point and will suffer frame collisions).
+
 
 ### Pinout (`IDS X-Series Serial Header` ↔ `LLC` ↔ `ESP`)
 
@@ -48,13 +51,15 @@ The IDS X-Series requires a 6-digit serial security code programmed in **Install
 
 | Photo Pin # / Wire Colour | IDS Serial Signal | LLC (HV) | LLC (LV) | ESP Pin (Configurable in `secrets.h`) |
 | :--- | :--- | :--- | :--- | :--- |
-| `#1 / Red` *(VREF only)* | `5V` Logic Reference | `HV` | `LV` (`3.3V` from ESP) | **DO NOT connect to ESP `5V`/`VIN`** |
+| `#1 / Red` *(VREF only)* | `5V` Logic Reference | `HV` | `LV` | `3.3V` *(supplies `LV` reference only; **DO NOT** connect to ESP `5V`/`VIN`)* |
 | `#2 / —` | *(Unused)* | — | — | — |
 | `#3 / Yellow` | `GND` Common Ground | `GND` | `GND` | `GND` |
 | `#4 / Blue` | `RX` *(Panel In)* | `HV2` | `LV2` | `toPanelPin` |
 | `#5 / Purple` | `TX` *(Panel Out)* | `HV1` | `LV1` | `fromPanelPin` |
 
-> **Wire Colour Note:** `GND` is shown as **Yellow** in the reference photo to match the original IDS HYYP harness wire colour for consistency during testing.
+> **Notes:**
+> * **Power & `LV` Reference:** Even though `LV` (`3.3V`) may weakly back-feed enough current through the LLC's pull-up resistors to light the ESP's power LED when unplugged, **the ESP must always be powered by its own dedicated external supply**.
+> * **Wire Colour:** `GND` is shown as **Yellow** in the reference photo to match the original IDS HYYP harness wire colour for consistency during testing.
 
 
 
@@ -109,7 +114,7 @@ When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs 
 
 ## Help
 - If you need help or found bugs, please make use of the github discussions or bug report features. I may assist if time permits.
-(https://github.com/hawky358/hass_ids_local)
+[HASS IDS Local Repo](https://github.com/hawky358/hass_ids_local)
 
 ---
 
