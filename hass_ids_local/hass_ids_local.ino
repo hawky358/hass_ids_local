@@ -10,7 +10,7 @@
 
 
 
-#define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
+//#define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
@@ -142,7 +142,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte PayloadLength      = 0x12; // 18 payload bytes ('D' + 'R' + 16 Contact ID nibbles)
     constexpr int  MaxFrameSize       = 25;   // S + r + SEQ + 0x12 + D + R + 16 data + VAL + CHK + 'd'
 
-    // Ademco Contact ID DTMF Digit Offsets (0x01..0x09 = '1'..'9', 0x0A = '0')
+    // Ademco Contact 
     constexpr int  AccountOffset      = 6;    // 4 digits: Bytes 6..9  (e.g. 0A 0A 0A 01 -> "0001")
     constexpr int  AccountLen         = 4;
     constexpr int  MessageTypeOffset  = 10;   // 2 digits: Bytes 10..11 (01 08 -> "18" Contact ID)
@@ -241,6 +241,8 @@ namespace PanelRxProtocol { //From panel
     constexpr byte ZoneBypassedOnArm        = 0x07;
     constexpr byte AcMainsPowerFail         = 0x0D;
     constexpr byte AcMainsPowerRestored     = 0x18;
+    constexpr byte InstallerModeEntered     = 0x2D;
+    constexpr byte PanelPowerUpReset        = 0x2F;
     constexpr byte PartitionStayDisarmed    = 0x36;
     constexpr byte ZoneBypassed             = 0x41;
     constexpr byte PartitionExitDelay       = 0x55;
@@ -320,14 +322,14 @@ namespace PanelTxProtocol {
 
 
 
-  namespace DiscoverPanelStatusFrame { // send_frame: 53 52 0F 02 53 4E 05 D2 64
+  namespace DiscoverPanelStatusFrame {
     constexpr byte MsgType       = 0x52;   // 'R' (Read Request)
     constexpr byte CommandType   = 0x53;   // 'S' (Status)
     constexpr byte CommandCode   = 0x4E;   // 'N'
     constexpr byte PayloadLength = 0x02;   // Rigid 2-byte command header (no parameters)
   }
 
-  namespace DiscoverZoneStatusFrame {             // send_frame: 53 52 03 02 53 55 FF A9 64
+  namespace DiscoverZoneStatusFrame {
     constexpr byte MsgType       = 0x52;  // 'R' (Read Request)
     constexpr byte CommandType   = 0x53;  // 'S' (Status)
     constexpr byte CommandCode   = 0x55;  // 'U' (Zone Status Update)
@@ -599,7 +601,7 @@ enum class HeartbeatStep {
 
 constexpr int panelRXBufferSize = 64;
 constexpr int panelTXBufferSize = 64;
-constexpr byte hardwareAuthKey[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
+// constexpr byte hardwareAuthKey[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
 
 constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a transmission
 constexpr unsigned long lockTimeoutMs = 300;
@@ -1393,13 +1395,12 @@ void toPanelSendAuthChallenge() {
   txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::AuthChallengeFrame::CommandType;
   txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::AuthChallengeFrame::CommandCode;
 
-  for (int i = 0; i < PanelTxProtocol::AuthChallengeFrame::KeyLen; i++) {
-    txBuffer[PanelTxProtocol::AuthChallengeFrame::KeyStartOffset + i] = hardwareAuthKey[i];
-  }
+  utilBuildHardwareKey(txBuffer, PanelTxProtocol::AuthChallengeFrame::KeyStartOffset, panelSerialCode);
 
   utilFinaliseFrame(txBuffer);
   toPanelSendData(txBuffer);
 }
+
 
 
 void toPanelSendLogAck() {
@@ -2203,6 +2204,17 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
+    case EventCode::InstallerModeEntered: { // Entered Installer Mode
+      snprintf(outEvent.summary, sizeof(outEvent.summary), "Entered Installer Mode");
+      break;
+    }
+
+
+    case EventCode::PanelPowerUpReset: { // Panel Powered Up / Reset
+      snprintf(outEvent.summary, sizeof(outEvent.summary), "Panel Powered Up / Reset");
+      break;
+    }
+
     case EventCode::PartitionAwayDisarmed: {
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
       outEvent.partitionNumber   = partNum;
@@ -2684,6 +2696,27 @@ bool systemProcessCommand(const char* rawCommand) {
     toPanelSendBypassCommand(zoneNum, setBypass, pinToUse);
     return true;
   }
+
+  if (strcmp(cmd, "mem") == 0) {
+    utilTrackHeap(millis());
+    CompatMemoryStats m = compatGetMemoryStats();
+
+    snprintf(mqttJsonBuf, sizeof(mqttJsonBuf),
+             "{\"chip\":\"%s\",\"heap\":%u,\"max_block\":%u,\"frag\":%u,\"min_heap\":%u,\"min_block\":%u,\"stack_free\":%u,\"stack_used_pct\":%u,\"uptime\":%lu}",
+             compatGetChipName(),
+             m.freeHeap, m.maxBlock, m.fragPct,
+             minFreeHeap, minMaxBlock,
+             m.freeStack, m.stackUsedPct,
+             millis() / 1000);
+
+    if (mqttClient.connected()) {
+      mqttClient.publish("ids/alarm/mem", mqttJsonBuf, false);
+    }
+    toTelnetClientSendLog(mqttJsonBuf);
+    return true;
+  }
+
+
 
   if (strcmp(cmd, "pgm") == 0) {
     if (argc < 3) return false;
@@ -3520,6 +3553,30 @@ void utilScramblePin(byte* targetBuffer, int startOffset, const char* rawPin) {
 }
 
 
+void utilBuildHardwareKey(byte* targetBuffer, int startOffset, const char* serialCode) {
+  if (targetBuffer == NULL || serialCode == NULL) return;
+
+  byte d[6] = {0, 0, 0, 0, 0, 0};
+  int len = strlen(serialCode);
+
+  for (int i = 0; i < 6; i++) {
+    if (i < len && serialCode[i] >= '0' && serialCode[i] <= '9') {
+      d[i] = serialCode[i] - '0';
+    }
+  }
+
+  targetBuffer[startOffset + 0] = d[4]; // Output 0 <- Input 4
+  targetBuffer[startOffset + 1] = d[2]; // Output 1 <- Input 2
+  targetBuffer[startOffset + 2] = d[5]; // Output 2 <- Input 5
+  targetBuffer[startOffset + 3] = d[1]; // Output 3 <- Input 1
+  targetBuffer[startOffset + 4] = d[3]; // Output 4 <- Input 3
+  targetBuffer[startOffset + 5] = d[0]; // Output 5 <- Input 0
+}
+
+
+
+
+
 int utilDecodeContactIdDigits(const byte* buffer, int offset, int count) {
   int value = 0;
   for (int i = 0; i < count; i++) {
@@ -4181,14 +4238,24 @@ void utilLogSystemState() {
 
 
 
-void utilTrackHeap(unsigned long now) {
-  if (now - lastHeapCheckMs < 1000) return;
-  lastHeapCheckMs = now;
+// void utilTrackHeap(unsigned long now) {
+//   static unsigned long lastHeapCheckMs = 0;
+//   if (now - lastHeapCheckMs < 1000) return;
+//   lastHeapCheckMs = now;
 
-  CompatMemoryStats m = compatGetMemoryStats();
-  if (m.freeHeap < minFreeHeap) minFreeHeap = m.freeHeap;
-  if (m.maxBlock < minMaxBlock) minMaxBlock = m.maxBlock;
-}
+//   CompatMemoryStats m = compatGetMemoryStats();
+//   if (m.freeHeap < minFreeHeap) {
+//     minFreeHeap = m.freeHeap;
+//     char buf[96];
+//     snprintf(buf, sizeof(buf), "MEM: New min heap = %u B (max block = %u B, frag = %u%%)",
+//              m.freeHeap, m.maxBlock, m.fragPct);
+//     toTelnetClientSendLog(buf);
+//   }
+//   if (m.maxBlock < minMaxBlock) {
+//     minMaxBlock = m.maxBlock;
+//   }
+// }
+
 
 
 #else
@@ -4199,7 +4266,26 @@ void utilTrackHeap(unsigned long now) {
   inline void fromTelnetProcessCommands() {}
   inline void toTelnetClientSendLog(const char* msg) { (void)msg; }
   inline bool telnetActive() { return false; }
-  inline void utilTrackHeap(unsigned long now) { (void)now; }
+  // inline void utilTrackHeap(unsigned long now) { (void)now; }
 
 
 #endif
+
+
+void utilTrackHeap(unsigned long now) {
+  static unsigned long lastHeapCheckMs = 0;
+  if (now - lastHeapCheckMs < 1000) return;
+  lastHeapCheckMs = now;
+
+  CompatMemoryStats m = compatGetMemoryStats();
+  if (m.freeHeap < minFreeHeap) {
+    minFreeHeap = m.freeHeap;
+    char buf[96];
+    snprintf(buf, sizeof(buf), "MEM: New min heap = %u B (max block = %u B, frag = %u%%)",
+             m.freeHeap, m.maxBlock, m.fragPct);
+    toTelnetClientSendLog(buf);
+  }
+  if (m.maxBlock < minMaxBlock) {
+    minMaxBlock = m.maxBlock;
+  }
+}

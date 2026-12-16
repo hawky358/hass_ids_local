@@ -1,0 +1,100 @@
+# hass_ids_local
+
+100% local Home Assistant integration for **IDS X-Series** alarm panels via MQTT Auto-Discovery—no HYYP module, no cloud servers, and no polling delays.
+
+> **HYYP vs. Local:** If you want to use IDS cloud servers and the HYYP app, use the official HYYP module. If you want completely local Home Assistant control, unplug the HYYP module and connect this firmware directly to the panel's serial port.
+
+---
+
+## Features
+* **Partitions (1–8):** Away Arm, Stay Arm (with Stay Profiles 1–4), Disarm, and live alarm/exit-delay state.
+* **Zones (1–64):** Live violation sensors, tamper sensors, and individual zone bypass switches (including automatic Stay Profile bypass reflection).
+* **PGM Outputs (1–16):** Configurable Pulse or Latch switches in Home Assistant.
+* **Event Log & Diagnostics:** Live panel event stream, system trouble sensors (AC, Battery, Siren, Tamper), and serial panel link status.
+* **Arduino OTA:** Over-the-air firmware updates after initial USB flash.
+* **Telnet Diagnostics (Optional):** Built-in Telnet console (`status`, `zones`, `partitions`, `profiles`, `mem`, raw bus monitor) when `DEBUG_MODE` is enabled.
+
+---
+
+## Panel Programming (Enable Serial Port)
+The IDS X-Series requires a 6-digit serial security code programmed in **Installer Location 196** to authorize serial bus communication. Every authentication handshake scrambles `panelSerialCode` from `secrets.h` and verifies it against Location 196 before the panel will accept commands or stream status.
+
+1. Enter Installer Mode on your keypad: `[Installer Code]` + `*` *(default installer code is `9999`)*
+2. Go to Location 196: `196` + `*`
+3. Enter any 6-digit number (e.g., `123456`) + `*` *(if replacing a working HYYP module and you already know its Location 196 code, you can keep the existing code)*
+4. Exit Installer Mode: `#`
+5. Enter that exact same 6-digit number as `panelSerialCode` in `secrets.h`.
+
+> **Note:** If you flash an incorrect `panelSerialCode`, the panel increments an internal failed-attempt counter and may temporarily lock out serial authentication. After fixing `panelSerialCode` in `secrets.h`, power-cycle the panel and ESP if it does not immediately respond.
+
+
+---
+
+## Hardware & Wiring
+
+### Requirements
+* ESP8266 or ESP32 dev board
+* **Bidirectional 3.3V ↔ 5V Logic Level Converter (Mandatory)**
+* **Dedicated external 5V / 3.3V power supply for the ESP** (or stepped-down from the panel's `AUX 12V` terminals—**never** from the serial header)
+
+### Important Hardware Warnings
+* **DO NOT Power the ESP from the Serial Header:** The `5V` pin on the IDS serial header is strictly a **logic voltage reference (`VREF`)** for the logic level converter—not a power rail. Attempting to draw ESP/Wi-Fi current from it will brown out or damage the panel's serial interface.
+* **5V TTL Logic Levels:** The IDS X-Series serial header operates at **5V logic**. Connecting a 3.3V ESP GPIO directly without a logic level converter will damage your board.
+* **Standalone Connection Only:** Connect the ESP directly to the panel's serial port **in place of** the HYYP module. Do **not** Y-split or run this in parallel with an active HYYP module (the UART bus is point-to-point and will suffer frame collisions).
+
+### Pinout (`IDS X-Series Serial Header` ↔ `LLC` ↔ `ESP`)
+
+*(Panel & wiring reference images to be added)*
+
+| IDS Serial Pin | Signal | LLC (HV) | LLC (LV) | ESP Pin (Configurable in `secrets.h`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `5V` *(VREF only)* | 5V Logic Reference | `HV` | `LV` (`3.3V` from ESP) | **DO NOT connect to ESP `5V`/`VIN`** |
+| `GND` | Common Ground | `GND` | `GND` | `GND` |
+| `TX` *(Panel Out)* | Panel Transmit | `HV1` | `LV1` | `fromPanelPin` |
+| `RX` *(Panel In)* | Panel Receive | `HV2` | `LV2` | `toPanelPin` |
+
+---
+
+## Compiling for Your Board
+Before compiling, ensure all three project files (`hass_ids_local.ino`, `board_compat.h`, and `secrets.h`) are in the same sketch folder (`hass_ids_local/`).
+
+* **Board Package & Dependencies:** Install the ESP8266 or ESP32 board core along with the required external libraries (**`PubSubClient`** and **`NTPClient`**) in your Arduino IDE or PlatformIO environment—board-specific toolchain setup is not covered in this guide, so refer to your board's documentation.
+* **Serial Port Pin Mapping:** Confirm your board's available UART/GPIO pins and set `fromPanelPin` and `toPanelPin` in `secrets.h` accordingly (`board_compat.h` abstracts `SoftwareSerial` on ESP8266 vs. hardware UART on ESP32).
+
+---
+
+## Configuration (`secrets.h`)
+1. Copy `secrets_example.h` to `secrets.h`.
+2. Fill in your Wi-Fi, MQTT broker, and panel settings:
+   * **Serial Pins:** `fromPanelPin` and `toPanelPin`
+   * **Panel Serial Code:** `panelSerialCode` — must match the 6-digit code programmed in **Installer Location 196**
+   * **Alarm PIN:** Your user `armPin` (used for arming/disarming partitions)
+   * **PGM Outputs (Optional):** Comma-separated `"number:Name"` or `"number:Name:latch"` list in `userPgmOutputs` (e.g., `"4:Garage Door:pulse, 5:Outside Lights:latch"`). Leave `""` if unused.
+
+
+---
+
+## Home Assistant Setup
+* Ensure the **MQTT integration** is active in Home Assistant with Auto-Discovery enabled (`homeassistant` prefix).
+* On boot, the device automatically registers all active partitions, zones, PGMs, and diagnostic sensors under a single device.
+* If you later rename zones or update Stay Profiles on your alarm keypad, press the **Recreate Entities** button on the device page to re-read the panel's configuration and update Home Assistant without rebooting the ESP.
+
+---
+
+## Telnet Diagnostics (Optional)
+The firmware includes a compile-time `#define DEBUG_MODE` switch at the top of `hass_ids_local.ino` that completely compiles out the Telnet server and debug logging when commented out. **Running with `DEBUG_MODE` disabled is the recommended operating mode for daily use**—only enable it for testing or troubleshooting, as Telnet exposes unauthenticated plain-text control and diagnostics on port `23`.
+
+When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs and diagnostics:
+* `help` — List available commands
+* `status` / `zones` / `partitions` / `profiles` — View cached panel state
+* `arm <1..8>` / `stay <1..8> [1..4]` / `disarm <1..8>` — Partition control
+* `bypass <1..64>` / `unbypass <1..64>` — Zone bypass control
+* `pgm <1..16> <on|off|pulse>` — PGM output control
+* `resync` — Re-poll panel EEPROM and republish Home Assistant discovery
+* `quiet` / `verbose` — Toggle raw bus hex output
+* `mem` — View heap, fragmentation, and stack high-water marks
+
+---
+
+## Disclaimer
+This project is an independent, community-built local interface and is not affiliated with or endorsed by Inhep Digital Security (IDS). Use at your own risk and always test alarm functions thoroughly after installation.
