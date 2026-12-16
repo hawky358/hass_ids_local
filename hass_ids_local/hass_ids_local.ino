@@ -61,8 +61,6 @@ namespace PanelRxProtocol { //From panel
     constexpr int PayloadLengthOffset     = 3;    // Internal data stream block size indicator
     constexpr int CommandTypeOffset       = 4;    // Primary category marker ('D', 'A', etc.)
     constexpr int CommandCodeOffset       = 5;    // Specific action sub-token marker ('i', 'd', etc.)
-    constexpr int PayloadDataStartOffset  = 6;
-    constexpr int HeaderOverhead          = 7;    // SOF + Type + SEQ + LEN + VAL + CHK + EOF
   }
   
   
@@ -115,7 +113,6 @@ namespace PanelRxProtocol { //From panel
     constexpr byte CommandType        = 0x44; // 'D'
     constexpr byte CommandCode        = 0x4C; // 'L'
     constexpr byte EmptyLength        = 0x03; // 3 payload bytes ('D' + 'L' + 0x00)
-    constexpr byte EventPayloadLength = 0x0B; // 11 payload bytes ('D' + 'L' + 9 event bytes)
     constexpr int  MinEventFrameSize  = 18;   // S + R + SEQ + 0x0B + D + L + 9 data + VAL + CHK + 'd'
 
     constexpr int YearOffset          = 6;
@@ -269,7 +266,6 @@ namespace PanelTxProtocol {
     constexpr int PayloadLengthOffset     = 3;    // Internal data stream block size indicator
     constexpr int CommandTypeOffset       = 4;    // Primary category marker ('D', 'A', etc.)
     constexpr int CommandCodeOffset       = 5;    // Specific action sub-token marker ('i', 'd', etc.)
-    constexpr int HeaderOverhead          = 7;    // SOF + Type + SEQ + LEN + VAL + CHK + 0x64
   }
   
   namespace DiscoverInitFrame {
@@ -277,7 +273,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x69; // 'i'
     constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + i + VAL + CHK + 'd'
   }
 
 
@@ -288,7 +283,6 @@ namespace PanelTxProtocol {
     constexpr byte PayloadLength  = 0x03; // 2 token bytes + 1 page index byte = 3 payload bytes
     constexpr byte PartitionCount = 8;
     constexpr int PageIndexOffset = 6;   // Index where the target block page byte is injected
-    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + p + Index + VAL + CHK + 'd'
   }
 
 
@@ -299,7 +293,6 @@ namespace PanelTxProtocol {
     constexpr byte PayloadLength    = 0x03; // 2 token bytes + 1 settings index byte = 3 payload bytes
     constexpr byte StayProfileCount = 4;  
     constexpr int PageIndexOffset   = 6;   // Index where the target settings page byte is injected
-    constexpr int TotalFrameSize    = 10;  // S + R + SEQ + LEN + D + s + Index + VAL + CHK + 'd'
   }
 
   namespace DiscoverZonesFrame {
@@ -308,8 +301,7 @@ namespace PanelTxProtocol {
     constexpr byte CommandCode    = 0x5A; // 'Z'
     constexpr byte PayloadLength  = 0x03;
     constexpr byte ZoneCount      = 64;
-    constexpr int PageIndexOffset = 6;   
-    constexpr int TotalFrameSize  = 10;  // S + R + SEQ + LEN + D + Z + Index + VAL + CHK + 'd'
+    constexpr int PageIndexOffset = 6;
   }
 
   namespace DiscoverLogFrame {
@@ -317,7 +309,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x4C; // 'L'
     constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + L + VAL + CHK + 'd'
   }
 
   namespace DiscoverReportsFrame {
@@ -325,7 +316,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x52; // 'R'
     constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + R + VAL + CHK + 'd'
   }
 
 
@@ -335,7 +325,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x53;   // 'S' (Status)
     constexpr byte CommandCode   = 0x4E;   // 'N'
     constexpr byte PayloadLength = 0x02;   // Rigid 2-byte command header (no parameters)
-    constexpr int TotalFrameSize = 9;      // S + R + SEQ + LEN + S + N + VAL + CHK + 'd'
   }
 
   namespace DiscoverZoneStatusFrame {             // send_frame: 53 52 03 02 53 55 FF A9 64
@@ -343,7 +332,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x53;  // 'S' (Status)
     constexpr byte CommandCode   = 0x55;  // 'U' (Zone Status Update)
     constexpr byte PayloadLength = 0x02;  // Rigid 2-byte command header (no parameters)
-    constexpr int TotalFrameSize = 9;     // S + R + SEQ + LEN + S + U + VAL + CHK + 'd'
   }
 
 
@@ -352,7 +340,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x64; // 'd'
     constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + d + VAL + CHK + 'd'
   }
 
   namespace DiscoverTimeFrame {
@@ -360,7 +347,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x74; // 't'
     constexpr byte PayloadLength = 0x02;
-    constexpr int TotalFrameSize = 9;    // S + R + SEQ + LEN + D + t + VAL + CHK + 'd'
   }
 
 
@@ -371,7 +357,6 @@ namespace PanelTxProtocol {
     constexpr byte PayloadLength = 0x08; // 2 token bytes + 6 key bytes = 8 payload bytes
     constexpr int KeyStartOffset = 6;    // Index where the 6-byte cryptographic key payload begins
     constexpr int KeyLen         = 6;    // Fixed character count of the hardware signature key
-    constexpr int TotalFrameSize = 15;   // S + C + SEQ + LEN + A + S + 6 Key Bytes + VAL + CHK + 'd'
   }
 
 
@@ -386,8 +371,6 @@ namespace PanelTxProtocol {
     constexpr int HourOffset     = 9;
     constexpr int MinuteOffset   = 10;
     constexpr int SecondOffset   = 11;
-    
-    constexpr int TotalFrameSize = 15;   // S + W + SEQ + LEN + D + T + 6 Time Bytes + VAL + CHK + 'd'
   }
 
   namespace ArmCommandFrame {
@@ -397,9 +380,7 @@ namespace PanelTxProtocol {
     constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
     constexpr int PartitionOffset   = 12;   // Index for the partition target parameter byte
-    constexpr int ModeByteOffset    = 13;   // Index for the armed state profile configuration byte
-    
-    constexpr int TotalFrameSize    = 17;   // S + W + SEQ + LEN + A + A + 6 PIN + Part + Mode + VAL + CHK + 'd'
+    constexpr int ModeByteOffset    = 13;   // Index for the armed state profile configuration byte+ LEN + A + A + 6 PIN + Part + Mode + VAL + CHK + 'd'
   }
 
 
@@ -408,7 +389,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType   = 0x44; // 'D'
     constexpr byte CommandCode   = 0x4C; // 'L'
     constexpr byte PayloadLength = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize = 9;    // S + W + SEQ + LEN + D + L + VAL + CHK + 'd'
   }
 
   namespace ReportAckFrame {
@@ -416,7 +396,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandType    = 0x41; // 'A'
     constexpr byte CommandCode    = 0x02; // Clear/Acknowledge event parameter
     constexpr byte PayloadLength  = 0x02; // Exactly 2 payload data bytes follow
-    constexpr int TotalFrameSize  = 9;    // S + H + SEQ + LEN + A + 02 + VAL + CHK + 'd'
   }
 
 
@@ -424,13 +403,10 @@ namespace PanelTxProtocol {
     constexpr byte MsgType          = 0x57; // 'W' (Write Request)
     constexpr byte CommandType      = 0x41; // 'A'
     constexpr byte CommandCode      = 0x42; // 'B' (Bypass Allocation)
-    constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
-    
-    // DATA LAYER COMPONENT OFFSETS
+    constexpr byte PayloadLength    = 0x0A; 
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
     constexpr int ZoneOffset        = 12;   // Index for the zone target parameter byte
     constexpr int ActionOffset      = 13;   // Index for the bypass true/false execution flag
-    constexpr int TotalFrameSize    = 17;   // S + W + SEQ + LEN + A + B + 6 PIN + Zone + Action + VAL + CHK + 'd'
   }
 
 
@@ -440,13 +416,10 @@ namespace PanelTxProtocol {
     constexpr byte MsgType          = 0x57; // 'W' (Write Request)
     constexpr byte CommandType      = 0x41; // 'A'
     constexpr byte CommandCode      = 0x4F; // 'O' (Activate Output / PGM)
-    constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
-
-    // DATA LAYER COMPONENT OFFSETS
+    constexpr byte PayloadLength    = 0x0A; 
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
     constexpr int OutputOffset      = 12;   // Index for the 0-based PGM output target byte (0x00 = PGM 1)
     constexpr int ActionOffset      = 13;   // Index for the PGM action mode (0x00=Off, 0x01=On, 0x02=Pulse)
-    constexpr int TotalFrameSize    = 17;   // S + W + SEQ + LEN + A + O + 6 PIN + Output + Action + VAL + CHK + 'd'
 
     // ACTION MODES
     
@@ -485,7 +458,7 @@ struct ZoneStatus {
   bool isViolated;
   bool isTampered;
   bool isStayBypassed;
-  bool isTriggered;
+  // bool isTriggered;
   char zoneName[PanelRxProtocol::DiscoverZonesFrame::NameTextLen + 1];
 };
 
@@ -494,7 +467,6 @@ struct PartitionStatus {
   uint8_t partitionNumber;    // 1-indexed human partition number (1 to 8)
   byte activeStayProfile;
   bool allocatedZones[65];    // 1-indexed: allocatedZones[1] corresponds to Zone 1 (index 0 unused)
-  bool hasPin;
   bool isAlarming;
   bool isArmed;
   bool isStayArmed;
@@ -517,7 +489,7 @@ struct PgmOutputStatus {
 
 struct AlarmPanelStatus {
   PanelDateTime panelClock;
-  byte initStatusByte;
+  // byte initStatusByte;
   char panelModelCode[PanelRxProtocol::DiscoverInitFrame::ProfileTextLen + 1];
   bool hasAcTrouble;
   bool hasSirenTrouble;
@@ -648,7 +620,6 @@ byte rxBuffer[panelRXBufferSize];
 int rxIndex = 0;
 unsigned long lastByteReceivedTimeMs = 0;
 byte globalESPSequence = 0x00;     // Counter loops continuously from 0x00 to 0x0F
-byte globalPanelSequence = 0x00; 
 bool waitingForPanelResponse = false; 
 unsigned long lastFrameSentTimeMs = 0;
 unsigned long lastHeartbeatTimeMs = 0;
@@ -1974,7 +1945,7 @@ void fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
     return;
   }
 
-  currentPanelStatus.initStatusByte = buffer[PanelRxProtocol::DiscoverInitFrame::StatusByteOffset];
+  // currentPanelStatus.initStatusByte = buffer[PanelRxProtocol::DiscoverInitFrame::StatusByteOffset];
 
   for (int i = 0; i < PanelRxProtocol::DiscoverInitFrame::ProfileTextLen; i++) {
     currentPanelStatus.panelModelCode[i] = (char)buffer[PanelRxProtocol::DiscoverInitFrame::ProfileTextOffset + i];
