@@ -2,7 +2,7 @@
 
 100% local Home Assistant integration for **IDS X-Series** alarm panels via MQTT Auto-Discovery—no HYYP module, no cloud servers, and no polling delays.
 
-> **HYYP vs. Local:** If you want to use IDS cloud servers and the HYYP app, use the official HYYP module. If you want completely local Home Assistant control, unplug the HYYP module and connect this firmware directly to the panel's serial port.
+> **HYYP vs. Local:** If you want to use IDS cloud servers and the HYYP app, use the official HYYP module. If you want completely local Home Assistant control, unplug the HYYP module and connect your ESP with this sketch directly to the panel's serial port.
 
 ---
 
@@ -44,14 +44,19 @@ The IDS X-Series requires a 6-digit serial security code programmed in **Install
 
 ### Pinout (`IDS X-Series Serial Header` ↔ `LLC` ↔ `ESP`)
 
-*(Panel & wiring reference images to be added)*
+![IDS X-Series Serial Header Pinout](readmeimages/panel_pinout.jpg)
 
-| IDS Serial Pin | Signal | LLC (HV) | LLC (LV) | ESP Pin (Configurable in `secrets.h`) |
+| Photo Pin # / Wire Colour | IDS Serial Signal | LLC (HV) | LLC (LV) | ESP Pin (Configurable in `secrets.h`) |
 | :--- | :--- | :--- | :--- | :--- |
-| `5V` *(VREF only)* | 5V Logic Reference | `HV` | `LV` (`3.3V` from ESP) | **DO NOT connect to ESP `5V`/`VIN`** |
-| `GND` | Common Ground | `GND` | `GND` | `GND` |
-| `TX` *(Panel Out)* | Panel Transmit | `HV1` | `LV1` | `fromPanelPin` |
-| `RX` *(Panel In)* | Panel Receive | `HV2` | `LV2` | `toPanelPin` |
+| `#1 / Red` *(VREF only)* | `5V` Logic Reference | `HV` | `LV` (`3.3V` from ESP) | **DO NOT connect to ESP `5V`/`VIN`** |
+| `#2 / —` | *(Unused)* | — | — | — |
+| `#3 / Yellow` | `GND` Common Ground | `GND` | `GND` | `GND` |
+| `#4 / Blue` | `RX` *(Panel In)* | `HV2` | `LV2` | `toPanelPin` |
+| `#5 / Purple` | `TX` *(Panel Out)* | `HV1` | `LV1` | `fromPanelPin` |
+
+> **Wire Colour Note:** `GND` is shown as **Yellow** in the reference photo to match the original IDS HYYP harness wire colour for consistency during testing.
+
+
 
 ---
 
@@ -77,11 +82,13 @@ Before compiling, ensure all three project files (`hass_ids_local.ino`, `board_c
 ## Home Assistant Setup
 * Ensure the **MQTT integration** is active in Home Assistant with Auto-Discovery enabled (`homeassistant` prefix).
 * On boot, the device automatically registers all active partitions, zones, PGMs, and diagnostic sensors under a single device.
-* If you later rename zones or update Stay Profiles on your alarm keypad, press the **Recreate Entities** button on the device page to re-read the panel's configuration and update Home Assistant without rebooting the ESP.
+* **Entity Naming:** Zone names are read directly from the alarm panel's memory. However, the IDS X-Series panel does not store custom Partition or Stay Profile names (those were stored in the HYYP cloud), so they register with generic names (`Partition 1`, `Stay Profile 1`, etc.). You can rename them directly in Home Assistant, use custom dashboard cards, or map friendly names in Jinja templates for notifications.
+* If you later rename zones or update Stay Profiles on your alarm keypad, press the **Recreate Entities** button on the device page to re-read the panel's configuration and update Home Assistant without rebooting the ESP, or reboot your ESP for the same effect.
+
 
 ---
 
-## Telnet Diagnostics (Optional)
+## Telnet Diagnostics (Optional — Disabled by Default)
 The firmware includes a compile-time `#define DEBUG_MODE` switch at the top of `hass_ids_local.ino` that completely compiles out the Telnet server and debug logging when commented out. **Running with `DEBUG_MODE` disabled is the recommended operating mode for daily use**—only enable it for testing or troubleshooting, as Telnet exposes unauthenticated plain-text control and diagnostics on port `23`.
 
 When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs and diagnostics:
@@ -96,5 +103,24 @@ When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs 
 
 ---
 
+
+
+
+
+## Help
+- If you need help or found bugs, please make use of the github discussions or bug report features. I may assist if time permits.
+(https://github.com/hawky358/hass_ids_local)
+
+---
+
+## Requests
+- If you want to request a feature or if you want to add to the repo, please open an issue or discussion first before doing a pull request so we can discuss the plan beforehand.
+
+---
+
 ## Disclaimer
-This project is an independent, community-built local interface and is not affiliated with or endorsed by Inhep Digital Security (IDS). Use at your own risk and always test alarm functions thoroughly after installation.
+- I am not a programmer/developer/coder/etc. I created local control as a hobby and thought I'd share it so other people can also use it.
+Support, updates, bugfixes, features, etc. will be limited, but I will help where possible and will share anything I develop.
+- This integration is in no way affiliated or endorsed by IDS. 
+    - IDS will not be able to assist with any troubleshooting.
+    - Use at your own risk and always test alarm functions thoroughly after installation.

@@ -38,5 +38,6 @@ constexpr char posixTimezone[] = "SAST-2";
 
 // --- Panel Serial UART Pins (via 3.3V <-> 5V Logic Level Converter) ---
 // ESP8266 example: D4 (RX) / D3 (TX) | ESP32 example: 16 (RX2) / 17 (TX2)
-constexpr int fromPanelPin = D4; // Incoming data from panel TX (Purple wire)
-constexpr int toPanelPin   = D3; // Outgoing data to panel RX (Blue wire)
+constexpr int toPanelPin   = D3; // Outgoing data to panel RX (Blue wire) - 4th Pin
+constexpr int fromPanelPin = D4; // Incoming data from panel TX (Purple wire) - 5th Pin
+
