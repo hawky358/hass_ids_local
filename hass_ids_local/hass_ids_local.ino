@@ -831,6 +831,7 @@ void initPgmOutputConfigs() {
         currentPanelStatus.pgms[num].configured = true;
         currentPanelStatus.pgms[num].isPulse    = isPulseMode;
         strlcpy(currentPanelStatus.pgms[num].name, name, sizeof(currentPanelStatus.pgms[num].name));
+        utilSanitizeJsonText(currentPanelStatus.pgms[num].name);
       }
     }
     entry = strtok(NULL, ",");
@@ -3678,6 +3679,18 @@ void utilLogRawFrame(const char* direction, const byte* frame, int frameSize) {
   }
   toTelnetClientSendLog(line);
 }
+
+void utilSanitizeJsonText(char* text) {
+  if (text == NULL) return;
+  for (size_t i = 0; text[i] != '\0'; i++) {
+    unsigned char c = (unsigned char)text[i];
+    if (c == '"' || c == '\\' || c < 0x20 || c == 0x7F) {
+      text[i] = '_';
+    }
+  }
+}
+
+
 
 // ============================================================================
 //  11. TELNET SERVER & DIAGNOSTIC CLI
