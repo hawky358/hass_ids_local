@@ -50,7 +50,6 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
 namespace PanelRxProtocol { //From panel
   
-  // All Discovery Info ('Di') frame offsets grouped explicitly
   namespace Common {
     constexpr byte SofMarker              = 0x53; // 'S'
     constexpr byte EOFMarker              = 0x64; // 'd'
@@ -131,9 +130,9 @@ namespace PanelRxProtocol { //From panel
 
  //This seems to be a general "No" reply. If you send the wrong pin, then it also replies with that - Look at implementing something to capture that (For now assume the person knows their pin)
   namespace DiscoverReportsNoneFrame {   
-    constexpr byte MsgType        = 0x48; // 'H' (Handshake Status)
-    constexpr byte CommandType   = 0x4E; // 'N' (Device Ready Category)
-    constexpr byte CommandCode   = 0x05; // Ready confirmation parameter bit
+    constexpr byte MsgType        = 0x48; // 'H' 
+    constexpr byte CommandType   = 0x4E;  // 'N'
+    constexpr byte CommandCode   = 0x05; 
     constexpr int MaxFrameSize   = 9;    // S + H + SEQ + LEN + N + 05 + VAL + CHK + 'd'
   }
 
@@ -205,13 +204,11 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType          = 0x52; // 'R' (Read Response)
     constexpr byte CommandType      = 0x53; // 'S' (Status)
     constexpr byte CommandCode      = 0x55; // 'U' (Zone Status Update)
-    constexpr int MaxFrameSize      = 41;   // Rigid 41-byte wire limit (6 header + 32 matrix + 3 footer)
+    constexpr int MaxFrameSize      = 41;   //
 
-    // 32 continuous bytes mapping 64 zones (lower nibble = odd zone 1,3..63; upper nibble = even zone 2,4..64)
     constexpr int MatrixStartOffset = 6;
     constexpr int MatrixTotalBytes  = 32;
 
-    // Verified Zone Nibble Bitmasks
     constexpr byte ViolatedMask     = 0x01; // Bit 0 (0x01): 1 = Zone Violated/Open, 0 = Closed
     constexpr byte TamperedMask     = 0x02; // Bit 1 (0x02): 1 = Zone Tampered, 0 = Normal
     constexpr byte BypassedMask     = 0x04; // Bit 2 (0x04): 1 = Zone Manually Bypassed, 0 = Normal
@@ -634,8 +631,8 @@ constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a tr
 constexpr unsigned long lockTimeoutMs = 300;
 constexpr unsigned long busIdleTimeoutMs = 50;
 constexpr unsigned long authTimeoutMs = 250;
-constexpr unsigned long discoveryIntervalMs = 2000; // Poll aggressively during boot
-constexpr unsigned long heartbeatIntervalMs = 250; // Drive bus check every
+constexpr unsigned long discoveryIntervalMs = 2000;
+constexpr unsigned long heartbeatIntervalMs = 250;
 constexpr unsigned long stateWatchDogTimeoutMs = 30000;
 
 // ----------------------------------------------------------------------------
@@ -646,8 +643,7 @@ byte rxBuffer[panelRXBufferSize];
 int rxIndex = 0;
 unsigned long lastByteReceivedTimeMs = 0;
 byte globalESPSequence = 0x00;     // Counter loops continuously from 0x00 to 0x0F
-byte globalPanelSequence = 0x00;    // Stores the last verified Sequence ID sent by the panel
-bool isPanelSequenceSynchronized = false;   // Flags if the panel's index matches our math loop rule
+byte globalPanelSequence = 0x00; 
 bool waitingForPanelResponse = false; 
 unsigned long lastFrameSentTimeMs = 0;
 unsigned long lastHeartbeatTimeMs = 0;
@@ -656,10 +652,10 @@ SystemState currentSystemState = SystemState::BootDiscovery;
 SystemState postAuthReturnState = SystemState::Heartbeat;
 HeartbeatStep nextHeartbeatStep = HeartbeatStep::DiscoverLog;
 byte syncBlockPageIndex = 0x00;  
-bool directoryPageSyncComplete = false; // Explicitly tracks Dp page loop completion
-bool settingsPageSyncComplete = false; // Explicitly tracks Ds page loop completion
-bool zoneSyncNeedsAuthNext = true; // Tracks the alternating toggle (true = Auth, false = Request)
-bool zonePageSyncComplete  = false; // Explicitly tracks DZ zone text loop completion
+bool directoryPageSyncComplete = false;
+bool settingsPageSyncComplete = false;
+bool zoneSyncNeedsAuthNext = true;
+bool zonePageSyncComplete  = false;
 
 AlarmPanelStatus currentPanelStatus;
 PanelLogEvent pendingLogEvent;
@@ -724,8 +720,8 @@ NTPClient timeClient(ntpUDP, ntpServerName);
 
 
 // ----------------------------------------------------------------------------
-//  Debugging memory tracker
-// ----------
+//  Debugging memory tracker (Watermarks)
+// ----------------------------------------------------------------------------
 
 static uint32_t minFreeHeap = 0xFFFFFFFF, minMaxBlock = 0xFFFFFFFF;
 static unsigned long lastHeapCheckMs = 0;
@@ -849,7 +845,6 @@ void initPgmOutputConfigs() {
         }
       }
 
-      // Trim trailing whitespace on name
       size_t len = strlen(name);
       while (len > 0 && (name[len - 1] == ' ' || name[len - 1] == '\t')) {
         name[--len] = '\0';
@@ -864,7 +859,6 @@ void initPgmOutputConfigs() {
     entry = strtok(NULL, ",");
   }
 }
-
 
 
 // ============================================================================
@@ -974,7 +968,7 @@ void panelEngineHandleDiscovery(unsigned long now) {
 void panelEngineHandlePartitionSync() {
   if (directoryPageSyncComplete) {
     currentSystemState = SystemState::SyncSettings; 
-    syncBlockPageIndex = 0x00; // Reset pointer cleanly for the next sync phase
+    syncBlockPageIndex = 0x00;
     if (telnetQuietMode) return;
     toTelnetClientSendLog("BOOT ENGINE: Directory Profile Sync Complete (Pages 0-7 loaded). Moving to SystemState::SyncSettings.");
     return;
@@ -1091,7 +1085,7 @@ void panelEngineManageTimeSync(unsigned long now) {
 void panelEngineMessageHandler(unsigned long now) {
   bool mqttReady = mqttClient.connected();
 
-  // 1. Drain pending 44 4C (DL) Log Event
+  // Drain pending 44 4C (DL) Log Event
   if (pendingLogEvent.summary[0] != '\0') {
     mqttBuildLogEventJson(pendingLogEvent, mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
@@ -1099,7 +1093,7 @@ void panelEngineMessageHandler(unsigned long now) {
     memset(&pendingLogEvent, 0, sizeof(PanelLogEvent));
   }
 
-  // 2. Drain pending 53 72 (DR) Contact ID Report
+  // Drain pending 53 72 (DR) Contact ID Report
   if (pendingCidReport.summary[0] != '\0') {
     mqttBuildReportEventJson(pendingCidReport, mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
@@ -1116,7 +1110,6 @@ void panelEngineMessageHandler(unsigned long now) {
   }
 
 
-  // 3. Hybrid Quick Status: emit immediately on state change, or every 30s as keep-alive
   if (mqttQuickStatusDirty || (now - mqttLastQuickStatusPublishMs >= mqttQuickStatusSendIntervalMs)) {
     mqttBuildQuickStatusJson(mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
@@ -1125,7 +1118,7 @@ void panelEngineMessageHandler(unsigned long now) {
     mqttLastQuickStatusPublishMs = now;
   }
 
-  // 4. On-demand / Post-Sync Details Snapshot
+  // On-demand / Post-Sync Details Snapshot
   if (mqttDetailStatusDirty) {
     mqttBuildDetailsJson(mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
@@ -1218,7 +1211,7 @@ void toPanelSendDeviceInquiry() {
 
 
 void toPanelRequestDirectoryPage() {
-  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize];
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverPartitionsFrame::MsgType;
@@ -1233,7 +1226,7 @@ void toPanelRequestDirectoryPage() {
 
 
 void toPanelRequestSettingsPage() {
-  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize];
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverStayProfilesFrame::MsgType;
@@ -1325,7 +1318,7 @@ void toPanelSendDiscoverZoneStatus() {
 void toPanelSendDateSyncQuery() {
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize];
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverDateFrame::MsgType;
@@ -1341,7 +1334,7 @@ void toPanelSendDateSyncQuery() {
 void toPanelSendTimeSyncQuery() {
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize];
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::DiscoverTimeFrame::MsgType;
@@ -1357,7 +1350,7 @@ void toPanelSendTimeSyncQuery() {
 void toPanelSendTimeUpdate() {
   toPanelQueueAuthChallenge();
   panelClockCheckIntervalMs = postSyncPanelClockCheckIntervalMs;
-  byte txBuffer[panelTXBufferSize]; // Flat stack allocation with zero overhead
+  byte txBuffer[panelTXBufferSize];
   time_t nowSeconds;
   time(&nowSeconds);
   struct tm *timeStructure = localtime(&nowSeconds);
@@ -1468,17 +1461,14 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, bool stayArm, int stay
 
   byte txBuffer[panelTXBufferSize];
 
-  // 1. Pack the structural frame envelope from your Tx protocol rules
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::ArmCommandFrame::MsgType;
   txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::ArmCommandFrame::PayloadLength;
   txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::ArmCommandFrame::CommandType;
   txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::ArmCommandFrame::CommandCode;
 
-  // 2. Inject Partition Target Register Parameter (0-indexed translation)
   txBuffer[PanelTxProtocol::ArmCommandFrame::PartitionOffset] = partitionNum - 1;
 
-  // 3. Compute the verified hardware mode byte layout from the wire logs
   byte modeByte = 0x00;
 
   if (setArm) {
@@ -1509,7 +1499,7 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
 
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[panelTXBufferSize]; // Light stack space allocation with zero overhead
+  byte txBuffer[panelTXBufferSize];
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::BypassCommandFrame::MsgType;
   txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::BypassCommandFrame::PayloadLength;
@@ -1531,7 +1521,7 @@ void toPanelSendPgmOutputCommand(int pgmNum, byte actionCode, const char* rawPin
 
   toPanelQueueAuthChallenge();
 
-  byte txBuffer[panelTXBufferSize]; // Light stack space allocation with zero overhead
+  byte txBuffer[panelTXBufferSize];
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]          = PanelTxProtocol::Common::SofMarker;
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]            = PanelTxProtocol::PgmOutputCommandFrame::MsgType;
   txBuffer[PanelTxProtocol::Common::PayloadLengthOffset]      = PanelTxProtocol::PgmOutputCommandFrame::PayloadLength;
@@ -1571,7 +1561,7 @@ void toPanelSendRawFrame(const char* hex) {
   int n = 0;
   while (*hex && n < panelTXBufferSize) {
     char* end;
-    long v = strtol(hex, &end, 16);     // skips leading spaces itself
+    long v = strtol(hex, &end, 16);
     if (end == hex) break;              // not a number: stop
     buf[n++] = (byte)v;
     hex = end;
@@ -1604,8 +1594,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
 
  void fromPanelProcessFrame(const byte* buffer, int length) {
-  // Decode the incoming response using our updated token parser
-   
 
   PanelResponseType responseType = fromPanelDecodeResponse(buffer, length);
   waitingForPanelResponse = false;
@@ -1666,14 +1654,12 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
 
-      // 1. Parse and store the zone number & cleaned ASCII label into currentPanelStatus.zones
       fromPanelParseDiscoverZones(buffer, length);
 
-      // 2. Synchronous Page Advancement Ladder (Cycles from 0x00 up to 0x3F)
       if (syncBlockPageIndex < (PanelTxProtocol::DiscoverZonesFrame::ZoneCount - 1)) {
-        syncBlockPageIndex++; // Step forward to request the next zone index page on the next loop turn
+        syncBlockPageIndex++;
       } else {
-        zonePageSyncComplete = true; // All 64 pages loaded, flag completion for the next manager turn
+        zonePageSyncComplete = true;
         mqttDetailStatusDirty = true;
         mqttHassDiscoveryDirty = true;
       }
@@ -1791,7 +1777,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       currentSystemState = postAuthReturnState;
 
       if (currentSystemState == SystemState::InitialAuth) {
-        // Step forward into the structural database download state!
         currentSystemState = SystemState::SyncDirectory;
         // toTelnetClientSendLog("BOOT ENGINE: Auth approved. Moving to SystemState::SyncDirectory.");
         break;
@@ -1834,7 +1819,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
 
 
 PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomingLength) {
-  // 1. Structural Validation Guard
   if (!utilIsIncomingFrameValid(incomingBuffer, incomingLength)) {
     return PanelResponseType::Invalid;
   }
@@ -1864,7 +1848,6 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandCode == PanelRxProtocol::ActionRejectedFrame::CommandCodeNotAllowed) {
     return PanelResponseType::ActionRejected;
   }
-
 
 
   //  Match 'R' + 'D' + 's' -> Panel Settings Directory Page
@@ -1898,7 +1881,6 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       return PanelResponseType::Time;       
   }
 
-// Match 'H' + 'N' + 0x05 -> Panel reports its event queue is completely empty
 
   if (msgType == PanelRxProtocol::DiscoverReportsNoneFrame::MsgType &&
       commandType == PanelRxProtocol::DiscoverReportsNoneFrame::CommandType && 
@@ -1922,12 +1904,12 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       commandCode == PanelRxProtocol::DiscoverLogFrame::CommandCode) {
     
     if (payLoadLength == PanelRxProtocol::DiscoverLogFrame::EmptyLength) {
-      return PanelResponseType::Normal; // Standard empty heartbeat pulse
+      return PanelResponseType::Normal;
     } 
     
     if (payLoadLength > PanelRxProtocol::DiscoverLogFrame::EmptyLength) {
 
-      return PanelResponseType::AlertEvent; // Contains live event data
+      return PanelResponseType::AlertEvent;
     } 
     
     return PanelResponseType::MalformedFrame;
@@ -1955,7 +1937,6 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
   if (msgType == PanelRxProtocol::HandshakeStatusFrame::MsgType &&
       commandType == PanelRxProtocol::HandshakeStatusFrame::CommandType) {
     
-    // Evaluate the specific command code from the offset index slot
     if (commandCode == PanelRxProtocol::HandshakeStatusFrame::CommandCodeAuthSuccess) {
       // toTelnetClientSendLog("PARSER: Security token accepted (0x01)!");
       return PanelResponseType::AuthSuccess; 
@@ -1992,7 +1973,7 @@ void fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
 
 
 void fromPanelParseDiscoverPartitions(const byte* frame, int length, int requestedPartitionNum) {
-  int targetPartitionNumber = requestedPartitionNum + 1; // Translate 0-indexed wire page (0..7) to 1-indexed partition (1..8)
+  int targetPartitionNumber = requestedPartitionNum + 1;
 
   if (frame == NULL || length < PanelRxProtocol::DiscoverPartitionsFrame::MaxFrameSize ||
       targetPartitionNumber < 1 || targetPartitionNumber > PanelRxProtocol::DiscoverPartitionsFrame::PartitionCount) {
@@ -2003,13 +1984,12 @@ void fromPanelParseDiscoverPartitions(const byte* frame, int length, int request
   targetPartition.partitionNumber = targetPartitionNumber;
   targetPartition.allocatedZones[0] = false;
 
-  int zoneNumberCounter = 1; // Start counting directly at Zone 1
+  int zoneNumberCounter = 1;
 
   for (int byteOffset = 0; byteOffset < PanelRxProtocol::DiscoverPartitionsFrame::ZoneMaskBytes; byteOffset++) {
     int targetByteIndex = PanelRxProtocol::DiscoverPartitionsFrame::ZoneMaskOffset + byteOffset;
     byte currentHardwareByte = frame[targetByteIndex];
 
-    // Extract each individual bit from right-to-left (Bit 0 up to Bit 7)
     for (int bitPosition = 0; bitPosition < 8; bitPosition++) {
       bool isZoneAssigned = (currentHardwareByte >> bitPosition) & 0x01;
       targetPartition.allocatedZones[zoneNumberCounter] = isZoneAssigned;
@@ -2020,9 +2000,8 @@ void fromPanelParseDiscoverPartitions(const byte* frame, int length, int request
 
 
 void fromPanelParseStayProfiles(const byte* buffer, int length, int pageIndex) {
-  int targetProfileNumber = pageIndex + 1; // Translate 0-indexed wire page (0..3) to 1-indexed profile (1..4)
+  int targetProfileNumber = pageIndex + 1;
 
-  // 1. Guard boundaries on both buffer length and 1-indexed stayProfiles[1..4]
   int requiredMinimum = PanelRxProtocol::DiscoverStayProfilesFrame::ZoneMaskOffset + 
                         PanelRxProtocol::DiscoverStayProfilesFrame::ZoneMaskByteLen;
 
@@ -2033,12 +2012,11 @@ void fromPanelParseStayProfiles(const byte* buffer, int length, int pageIndex) {
   StayProfileZones& targetProfile = currentPanelStatus.stayProfiles[targetProfileNumber];
   targetProfile.stayProfileNumber = targetProfileNumber;
 
-  // 2. Unpack 8 bytes x 8 bits = 64 zones into 1-indexed bypassedZones[1..64]
   for (int byteIdx = 0; byteIdx < PanelRxProtocol::DiscoverStayProfilesFrame::ZoneMaskByteLen; byteIdx++) {
     byte maskByte = buffer[PanelRxProtocol::DiscoverStayProfilesFrame::ZoneMaskOffset + byteIdx];
 
     for (int bitIdx = 0; bitIdx < 8; bitIdx++) {
-      int zoneNumber = (byteIdx * 8) + bitIdx + 1; // 1-indexed physical zone (1..64)
+      int zoneNumber = (byteIdx * 8) + bitIdx + 1; // 1-indexed physical zone
       targetProfile.bypassedZones[zoneNumber] = (maskByte & (1 << bitIdx)) != 0;
     }
   }
@@ -2054,7 +2032,7 @@ void fromPanelParseDiscoverZones(const byte* frame, int length) {
   }
 
   int rawZoneIndex = frame[PanelRxProtocol::DiscoverZonesFrame::ZoneIndexOffset];
-  int targetZoneNumber = rawZoneIndex + 1; // Translate 0-indexed wire zone (0..63) to 1-indexed zone (1..64)
+  int targetZoneNumber = rawZoneIndex + 1;
 
   if (targetZoneNumber < 1 || targetZoneNumber > 64) {
     return;
@@ -2072,13 +2050,11 @@ void fromPanelParseDiscoverZones(const byte* frame, int length) {
     return;
   }
 
-  // Copy raw ASCII text and null-terminate
   for (int i = 0; i < textLength; i++) {
     targetZone.zoneName[i] = (char)frame[nameOffset + i];
   }
   targetZone.zoneName[textLength] = '\0';
 
-  // Trim trailing spaces (0x20) and null bytes (0x00)
   for (int i = textLength - 1; i >= 0; i--) {
     if (targetZone.zoneName[i] == ' ' || targetZone.zoneName[i] == '\0') {
       targetZone.zoneName[i] = '\0';
@@ -2302,7 +2278,6 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       break;
     }
 
-
     case 0x0D: { // AC Mains Power Fail
       snprintf(outEvent.summary, sizeof(outEvent.summary),
                "AC Mains Power Fail");
@@ -2354,8 +2329,6 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
 
-
-
     case 0x57: { // Zone Unbypassed
       int zoneNum = outEvent.eventTarget + 1;
       outEvent.zoneNumber = zoneNum;
@@ -2365,8 +2338,6 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
                "%s Unbypassed", zoneLabel);
       break;
     }
-
-
 
 
     default: {
@@ -2463,8 +2434,6 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
     }
 
     
-
-
     case 132: { // Interior Burglary Zone Alarm
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d Interior Burglary %s on Zone %d",
@@ -2603,11 +2572,11 @@ static byte utilFold(unsigned long x) {
 
 void utilApplyChecksums(byte* frame) {
   int total = utilCalculateFrameSize(frame);
-  if (total < 9 || total > panelTXBufferSize) return;   // bad LEN: refuse
+  if (total < 9 || total > panelTXBufferSize) return; 
 
-  int v = total - 3;                                    // index of the val byte
+  int v = total - 3;
   unsigned long sum = 0, weighted = 0;
-  for (int j = 1; j < v; j++) {                         // skip byte 0 ('S')
+  for (int j = 1; j < v; j++) {
     sum      += frame[j];
     weighted += (unsigned long)frame[j] * (v - j);
   }
@@ -2618,8 +2587,7 @@ void utilApplyChecksums(byte* frame) {
 }
 
 int utilCalculateFrameSize(const byte* frame) {
-  if (frame == NULL || frame[0] != 0x53) return 0;
-  // Extract the explicit protocol data length property from index slot 3
+  if (frame == NULL || frame[0] != PanelTxProtocol::Common::SofMarker) return 0;
   byte embeddedLength = frame[3];
   int totalFrameSize = embeddedLength + 7;
 
@@ -2762,7 +2730,6 @@ bool systemProcessCommand(const char* rawCommand) {
       return true;
     }
 
-    // Direct CLI / MQTT commands: "pgm <n> <on|off|pulse> [pin]"
     byte actionCode = 0xFF;
     if (strcmp(argv[2], "off") == 0) {
       actionCode = PanelTxProtocol::PgmOutputCommandFrame::ActionOff;
@@ -2784,14 +2751,7 @@ bool systemProcessCommand(const char* rawCommand) {
   }
 
 
-
-
-
   return false;
-
-
-
-
 
 
 
@@ -2850,7 +2810,6 @@ void mqttOnMessageReceived(char* topic, byte* payload, unsigned int length) {
   memcpy(cmdBuf, payload, copyLen);
   cmdBuf[copyLen] = '\0';
 
-  // Trim trailing whitespace / newlines
   while (copyLen > 0 && (cmdBuf[copyLen - 1] == '\r' || cmdBuf[copyLen - 1] == '\n' || cmdBuf[copyLen - 1] == ' ')) {
     cmdBuf[--copyLen] = '\0';
   }
@@ -2885,7 +2844,6 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
   for (int p = 1; p <= 8; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
 
-    // Check if partition has any zones allocated or is currently armed/alarming
     bool hasZones = false;
     for (int z = 1; z <= 64; z++) {
       if (part.allocatedZones[z]) {
@@ -2959,7 +2917,6 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
   bool firstZone = true;
   for (int z = 1; z <= 64; z++) {
     const ZoneStatus& zn = currentPanelStatus.zones[z];
-    // Skip unprogrammed/blank zone names (0xFF or empty)
     if (zn.zoneName[0] == '\0' || (uint8_t)zn.zoneName[0] == 0xFF) {
       continue;
     }
@@ -3122,9 +3079,9 @@ int utilAppendZoneFlagArray(char* outBuf, size_t bufSize, int pos, const char* k
 
 
 
-
-
-//Home assistant
+// ----------------------------------------------------------------------------
+//  Home assistant MQTT Builders
+// ----------------------------------------------------------------------------
 
 void mqttBuildHassUniqueId(char* outBuf, size_t bufSize, const char* suffix) {
   if (outBuf == NULL || bufSize == 0) return;
@@ -3512,7 +3469,6 @@ void mqttProcessHassDiscovery() {
 
 
 
-  // Done
   mqttHassDiscoveryDirty = false;
   mqttHassDiscoveryStep  = 0;
   toTelnetClientSendLog("MQTT: Home Assistant discovery configs published.");
@@ -3531,18 +3487,15 @@ void mqttProcessHassDiscovery() {
 void utilScramblePin(byte* targetBuffer, int startOffset, const char* rawPin) {
   if (targetBuffer == NULL || rawPin == NULL) return;
 
-  // 1. Initialize a flat 6-digit fallback pad with safe '0' ASCII characters
   char paddedPin[6] = {'0', '0', '0', '0', '0', '0'};
   int rawLen = strlen(rawPin);
   
-  // 2. Safe array bounds copy to avoid buffer overrun exploits
   for (int i = 0; i < 6; i++) {
     if (i < rawLen) {
       paddedPin[i] = rawPin[i];
     }
   }
 
-  // 3. Apply the hardware permutation matrix directly into the target transmission buffer slots
   targetBuffer[startOffset + 0] = paddedPin[4]; // Output 0 <- Input 4
   targetBuffer[startOffset + 1] = paddedPin[2]; // Output 1 <- Input 2
   targetBuffer[startOffset + 2] = paddedPin[1]; // Output 2 <- Input 1
@@ -3555,7 +3508,7 @@ void utilScramblePin(byte* targetBuffer, int startOffset, const char* rawPin) {
 int utilDecodeContactIdDigits(const byte* buffer, int offset, int count) {
   int value = 0;
   for (int i = 0; i < count; i++) {
-    int digit = buffer[offset + i] % 10; // 0x0A % 10 == 0, 0x01..0x09 % 10 == 1..9
+    int digit = buffer[offset + i] % 10;
     value = (value * 10) + digit;
   }
   return value;
@@ -3655,7 +3608,6 @@ void utilFormatZoneLabel(int zoneNum, char* outBuf, size_t bufSize) {
 
 void utilSynchroniseEspClock(unsigned long now) {
 
-  // 1. Guard Gate: Exit early if the designated interval has not passed yet
   if (now - lastNtpAttemptTimeMs < ntpIntervalMs) {
     return;
   }
@@ -3666,12 +3618,10 @@ void utilSynchroniseEspClock(unsigned long now) {
     return;
   }
 
-  // 3. Extract and inject the raw Unix Epoch into the ESP8266's internal system clock
   time_t epochTime = timeClient.getEpochTime();
   struct timeval tv = { .tv_sec = epochTime, .tv_usec = 0 };
   settimeofday(&tv, NULL);
 
-  // 4. Update state variables on first success (shifts retry from 60 seconds to 60 minutes)
   if (!espClockHasFirstSync) {
     espClockHasFirstSync = true;
     ntpIntervalMs = postSyncNtpCheckIntervalMs; 
@@ -3748,7 +3698,7 @@ void utilMaintainTelnetServer() {
   
 
   telnetClient = compatAcceptTelnetClient(telnetServer);
-  telnetClient.flush(); // Clear out the pipeline text buffers instantly
+  telnetClient.flush();
 
   toTelnetClientSendLog("==================================================");
   toTelnetClientSendLog("  IDS x64 BUS BRIDGE - WEMOS NETWORK TERMINAL     ");
@@ -3772,7 +3722,6 @@ void fromTelnetProcessCommands() {
     return;
   }
 
-  // 1. Delegate shared action commands (arm, stay, disarm, bypass, unbypass, resync)
   if (systemProcessCommand(rawLine)) {
     char logBuf[128];
     snprintf(logBuf, sizeof(logBuf), "fromTELNET: Executed '%s'", rawLine);
@@ -3780,7 +3729,6 @@ void fromTelnetProcessCommands() {
     return;
   }
 
-  // 2. Handle Telnet-only diagnostic & manual bus commands
   if (strncmp(rawLine, "raw ", 4) == 0) {
     const char* hexPayload = rawLine + 4;
     while (*hexPayload == ' ') hexPayload++;
@@ -4146,8 +4094,6 @@ void toTelnetPrintMemory() {
 }
 
 
-
-
 void utilCliFormatEspTime(char* outBuf, size_t bufSize) {
   time_t now = time(nullptr);
   if (now < 100000) {
@@ -4209,17 +4155,13 @@ void utilLogSystemState() {
 
 
 void utilTrackHeap(unsigned long now) {
-  if (now - lastHeapCheckMs < 1000) return; // once a second is plenty
+  if (now - lastHeapCheckMs < 1000) return;
   lastHeapCheckMs = now;
 
   CompatMemoryStats m = compatGetMemoryStats();
   if (m.freeHeap < minFreeHeap) minFreeHeap = m.freeHeap;
   if (m.maxBlock < minMaxBlock) minMaxBlock = m.maxBlock;
 }
-
-
-
-
 
 
 #else
@@ -4230,7 +4172,7 @@ void utilTrackHeap(unsigned long now) {
   inline void fromTelnetProcessCommands() {}
   inline void toTelnetClientSendLog(const char* msg) { (void)msg; }
   inline bool telnetActive() { return false; }
-  inline void utilTrackHeap(unsigned long now)
+  inline void utilTrackHeap(unsigned long now) { (void)now; }
 
 
 #endif
