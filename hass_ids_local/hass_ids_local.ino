@@ -2172,11 +2172,12 @@ void fromPanelParseZoneStatus(const byte* frame, int length) {
       int shift = nibbleIdx * 4;
       byte zoneNibble = (zoneByte >> shift) & 0x0F;
 
+      ZoneStatus& targetZone = currentPanelStatus.zones[targetZoneNumber];
+
       bool newViolated = (zoneNibble & PanelRxProtocol::ZoneStatusFrame::ViolatedMask) != 0;
       bool newTampered = (zoneNibble & PanelRxProtocol::ZoneStatusFrame::TamperedMask) != 0;
-      bool newBypassed = (zoneNibble & PanelRxProtocol::ZoneStatusFrame::BypassedMask) != 0;
+      bool newBypassed = ((zoneNibble & PanelRxProtocol::ZoneStatusFrame::BypassedMask) != 0) || targetZone.isStayBypassed;
 
-      ZoneStatus& targetZone = currentPanelStatus.zones[targetZoneNumber];
       if (targetZone.isViolated != newViolated ||
           targetZone.isTampered != newTampered ||
           targetZone.isBypassed != newBypassed) {
@@ -2190,6 +2191,7 @@ void fromPanelParseZoneStatus(const byte* frame, int length) {
     }
   }
 }
+
 
 
 bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& outEvent) {
@@ -3562,6 +3564,8 @@ int utilDecodeContactIdDigits(const byte* buffer, int offset, int count) {
 
 
 void utilRecalculateStayBypassedZones() {
+  bool anyClears = false;
+
   for (int z = 1; z <= 64; z++) {
     bool stayBypassed = false;
 
@@ -3577,11 +3581,22 @@ void utilRecalculateStayBypassedZones() {
 
     if (currentPanelStatus.zones[z].isStayBypassed != stayBypassed) {
       mqttQuickStatusDirty = true;
+      if (stayBypassed) {
+        currentPanelStatus.zones[z].isBypassed = true;
+      } else {
+        currentPanelStatus.zones[z].isBypassed = false;
+        anyClears = true;
+      }
     }
 
     currentPanelStatus.zones[z].isStayBypassed = stayBypassed;
   }
+
+  if (anyClears) {
+    toPanelSendDiscoverZoneStatus();
+  }
 }
+
 
 // Overload 1: Arm / Stay / Disarm actions
 void utilSetPendingAction(int partitionNum, bool setArm, bool stayArm, int stayProfileNum) {
