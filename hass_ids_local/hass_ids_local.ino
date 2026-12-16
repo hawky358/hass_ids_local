@@ -2213,7 +2213,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
   outEvent.eventCode   = buffer[PanelRxProtocol::DiscoverLogFrame::EventCodeOffset];
   outEvent.eventTarget = buffer[PanelRxProtocol::DiscoverLogFrame::EventTargetOffset];
   outEvent.eventState  = buffer[PanelRxProtocol::DiscoverLogFrame::EventStateOffset];
-
+  mqttQuickStatusDirty = true;
   switch (outEvent.eventCode) {
     case 0x00: { // Partition Away Armed
       int partNum = (outEvent.eventTarget & 0x0F) + 1;
@@ -2238,7 +2238,6 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       if (partNum >= 1 && partNum <= 8) {
         if (currentPanelStatus.partitions[partNum].activeStayProfile != profNum) {
           currentPanelStatus.partitions[partNum].activeStayProfile = profNum;
-          mqttQuickStatusDirty = true;
         }
       }
 
@@ -3597,9 +3596,9 @@ void utilRecalculateStayBypassedZones() {
     currentPanelStatus.zones[z].isStayBypassed = stayBypassed;
   }
 
-  // if (anyClears) {
-  //   toPanelSendDiscoverZoneStatus();
-  // }
+  if (anyClears) {
+    toPanelSendDiscoverZoneStatus();
+  }
 }
 
 
