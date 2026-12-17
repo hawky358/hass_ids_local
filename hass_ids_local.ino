@@ -71,7 +71,7 @@ namespace PanelRxProtocol { //From panel
     constexpr int StatusByteOffset      = 6;
     constexpr int ProfileTextOffset     = 7;
     constexpr int ProfileTextLen        = 8;
-    constexpr int MaxFrameSize          = 18; 
+    constexpr int FrameSize          = 18; 
   }
   
 
@@ -82,7 +82,7 @@ namespace PanelRxProtocol { //From panel
     constexpr int ZoneMaskOffset = 6;    // Bytes 6..13: 8-byte (64-bit) LSB-first zone allocation bitmask (Zones 1..64)
     constexpr int ZoneMaskBytes  = 8;    // 8 bytes x 8 bits = 64 zones
     constexpr int PartitionCount = 8;    // Valid 1-indexed partitions (1..8)
-    constexpr int MaxFrameSize   = 17;   // S + R + SEQ + LEN(0x0A) + D + p + 8 mask bytes + VAL + CHK + 'd'
+    constexpr int FrameSize   = 17;   // S + R + SEQ + LEN(0x0A) + D + p + 8 mask bytes + VAL + CHK + 'd'
   }
 
 
@@ -93,7 +93,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte CommandCode     = 0x73; // 's'
     constexpr int ZoneMaskOffset   = 6;    // Start of the 8-byte (64-zone) bypass bitmask
     constexpr int ZoneMaskByteLen  = 8;    // 8 bytes x 8 bits = 64 zones
-    constexpr int MaxFrameSize     = 17;   // S + R + SEQ + LEN(0x0A) + D + s + 8 mask bytes + VAL + CHK + 'd'
+    constexpr int FrameSize     = 17;   // S + R + SEQ + LEN(0x0A) + D + s + 8 mask bytes + VAL + CHK + 'd'
   }
 
 
@@ -105,7 +105,7 @@ namespace PanelRxProtocol { //From panel
     constexpr int ZoneIndexOffset = 6;    // Index where the Zone ID byte lives
     constexpr int NameTextOffset  = 7;    // Index where the ASCII text row begins
     constexpr int NameTextLen     = 12;   // Fixed length of the text string slot
-    constexpr int MaxFrameSize    = 22;   // Rigid 22-byte wire size limit
+    constexpr int FrameSize    = 22;   // Rigid 22-byte wire size limit
   }
 
   namespace DiscoverLogFrame {
@@ -132,7 +132,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType        = 0x48; // 'H' 
     constexpr byte CommandType   = 0x4E;  // 'N'
     constexpr byte CommandCode   = 0x05; 
-    constexpr int MaxFrameSize   = 9;    // S + H + SEQ + LEN + N + 05 + VAL + CHK + 'd'
+    constexpr int FrameSize   = 9;    // S + H + SEQ + LEN + N + 05 + VAL + CHK + 'd'
   }
 
   namespace DiscoverReportsAvailableFrame {
@@ -140,7 +140,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte CommandType        = 0x44; // 'D'
     constexpr byte CommandCode        = 0x52; // 'R' (Reports)
     constexpr byte PayloadLength      = 0x12; // 18 payload bytes ('D' + 'R' + 16 Contact ID nibbles)
-    constexpr int  MaxFrameSize       = 25;   // S + r + SEQ + 0x12 + D + R + 16 data + VAL + CHK + 'd'
+    constexpr int  FrameSize       = 25;   // S + r + SEQ + 0x12 + D + R + 16 data + VAL + CHK + 'd'
 
     // Ademco Contact 
     constexpr int  AccountOffset      = 6;    // 4 digits: Bytes 6..9  (e.g. 0A 0A 0A 01 -> "0001")
@@ -164,7 +164,7 @@ namespace PanelRxProtocol { //From panel
     constexpr int YearOffset     = 6;
     constexpr int MonthOffset    = 7;
     constexpr int DayOffset      = 8;
-    constexpr int MaxFrameSize   = 12;
+    constexpr int FrameSize   = 12;
   }
 
   namespace DiscoverTimeFrame {
@@ -174,7 +174,7 @@ namespace PanelRxProtocol { //From panel
     constexpr int HourOffset     = 6;
     constexpr int MinuteOffset   = 7;
     constexpr int SecondOffset   = 8;
-    constexpr int MaxFrameSize   = 12;
+    constexpr int FrameSize   = 12;
   }
 
   namespace DiscoverPanelStatusFrame {
@@ -192,7 +192,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte TamperTroubleMask   = 0x80; // Bit 7 (0x80): 1 = Tamper Trouble on panel, 0 = OK
     // Remaining bits in Byte 15 (0x02, 0x04, 0x20, 0x40, 0x80), Byte 16 (0x01..0x40), and Bytes 17..18 (Data[11..12]) are unknown / 0x00
     constexpr int ByteBlockLen         = 4;    // 4 bytes x 2 nibbles = 8 partitions
-    constexpr int MaxFrameSize         = 22;   // S + R + SEQ + LEN(0x0F) + S + N + 13 data bytes + VAL + CHK + 'd'
+    constexpr int FrameSize         = 22;   // S + R + SEQ + LEN(0x0F) + S + N + 13 data bytes + VAL + CHK + 'd'
     // Armed Nibble States
     constexpr byte StateDisarmed       = 0x00;
     constexpr byte StateArmedAway      = 0x01;
@@ -203,7 +203,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType          = 0x52; // 'R' (Read Response)
     constexpr byte CommandType      = 0x53; // 'S' (Status)
     constexpr byte CommandCode      = 0x55; // 'U' (Zone Status Update)
-    constexpr int MaxFrameSize      = 41;   //
+    constexpr int FrameSize      = 41;   //
 
     constexpr int MatrixStartOffset = 6;
     constexpr int MatrixTotalBytes  = 32;
@@ -219,14 +219,14 @@ namespace PanelRxProtocol { //From panel
     constexpr byte CommandType              = 0x41; // 'A' (Acknowledgment Category)
     constexpr byte CommandCodeAuthSuccess   = 0x01; // Security token accepted pass
     constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success / ????General success???)
-    constexpr int MaxFrameSize              = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
+    constexpr int FrameSize              = 9;    // S + H + SEQ + LEN + A + Code + VAL + CHK + 'd'
   }
 
   namespace ActionRejectedFrame {
     constexpr byte MsgType                  = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType              = 0x4E; // 'N' (Negative Acknowledgment Category)
     constexpr byte CommandCodeNotAllowed    = 0x07; // Command rejected (partition not ready / zone not bypassable)
-    constexpr int MaxFrameSize              = 9;    // S + H + SEQ + LEN + N + Code + CHK1 + CHK2 + 'd'
+    constexpr int FrameSize              = 9;    // S + H + SEQ + LEN + N + Code + CHK1 + CHK2 + 'd'
   }
 
 
@@ -1947,7 +1947,7 @@ void fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
   int requiredMinimum = PanelRxProtocol::DiscoverInitFrame::ProfileTextOffset + 
                         PanelRxProtocol::DiscoverInitFrame::ProfileTextLen;
 
-  if (buffer == NULL || length < requiredMinimum || length > PanelRxProtocol::DiscoverInitFrame::MaxFrameSize) {
+  if (buffer == NULL || length < requiredMinimum || length > PanelRxProtocol::DiscoverInitFrame::FrameSize) {
     return;
   }
 
@@ -1963,7 +1963,7 @@ void fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
 void fromPanelParseDiscoverPartitions(const byte* frame, int length, int requestedPartitionNum) {
   int targetPartitionNumber = requestedPartitionNum + 1;
 
-  if (frame == NULL || length < PanelRxProtocol::DiscoverPartitionsFrame::MaxFrameSize ||
+  if (frame == NULL || length < PanelRxProtocol::DiscoverPartitionsFrame::FrameSize ||
       targetPartitionNumber < 1 || targetPartitionNumber > PanelRxProtocol::DiscoverPartitionsFrame::PartitionCount) {
     return;
   }
@@ -2054,7 +2054,7 @@ void fromPanelParseDiscoverZones(const byte* frame, int length) {
 
 
 void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
-  if (frame == NULL || length < PanelRxProtocol::DiscoverPanelStatusFrame::MaxFrameSize) {
+  if (frame == NULL || length < PanelRxProtocol::DiscoverPanelStatusFrame::FrameSize) {
     return;
   }
 
@@ -2118,7 +2118,7 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
 
 
 void fromPanelParseZoneStatus(const byte* frame, int length) {
-  if (frame == NULL || length < PanelRxProtocol::ZoneStatusFrame::MaxFrameSize) {
+  if (frame == NULL || length < PanelRxProtocol::ZoneStatusFrame::FrameSize) {
     return;
   }
 
@@ -2355,7 +2355,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
 
 
 bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactIdReport& outReport) {
-  if (buffer == NULL || length < PanelRxProtocol::DiscoverReportsAvailableFrame::MaxFrameSize) {
+  if (buffer == NULL || length < PanelRxProtocol::DiscoverReportsAvailableFrame::FrameSize) {
     return false;
   }
 
