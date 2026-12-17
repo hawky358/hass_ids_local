@@ -68,7 +68,7 @@ The IDS X-Series requires a 6-digit serial security code programmed in **Install
 ## Compiling for Your Board
 Before compiling, ensure all three project files (`hass_ids_local.ino`, `board_compat.h`, and `secrets.h`) are in the same sketch folder (`hass_ids_local/`).
 
-* **Board Package & Dependencies:** Install the ESP8266 or ESP32 board core along with the required external libraries (**`PubSubClient`** and **`NTPClient`**) in your Arduino IDE or PlatformIO environment—board-specific toolchain setup is not covered in this guide, so refer to your board's documentation.
+* **Board Package & Dependencies:** Install the ESP8266 or ESP32 board core along with the required external libraries (**`PubSubClient`**) in your Arduino IDE or PlatformIO environment—board-specific toolchain setup is not covered in this guide, so refer to your board's documentation.
 * **Serial Port Pin Mapping:** Confirm your board's available UART/GPIO pins and set `fromPanelPin` and `toPanelPin` in `secrets.h` accordingly (`board_compat.h` abstracts `SoftwareSerial` on ESP8266 vs. hardware UART on ESP32).
 
 ---

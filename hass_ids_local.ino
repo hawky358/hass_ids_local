@@ -1,6 +1,4 @@
 #include <Arduino.h>
-#include <NTPClient.h> 
-#include <WiFiUdp.h>
 #include <ArduinoOTA.h>
 #include <PubSubClient.h> 
 #include <sys/time.h>
@@ -688,15 +686,6 @@ bool espClockHasFirstSync = false;
 bool panelClockRequiresSync = false;
 
 
-constexpr unsigned long initialNtpCheckIntervalMs = 60 * 1000;
-constexpr unsigned long postSyncNtpCheckIntervalMs = 60 * 60 * 1000;
-unsigned long ntpIntervalMs = initialNtpCheckIntervalMs;
-unsigned long lastNtpAttemptTimeMs = 0;
-WiFiUDP ntpUDP;
-NTPClient timeClient(ntpUDP, ntpServerName);
-
-
-
 // ----------------------------------------------------------------------------
 //  Debugging memory tracker (Watermarks)
 // ----------------------------------------------------------------------------
@@ -727,7 +716,7 @@ void setup() {
 void loop() {
   ArduinoOTA.handle();
   unsigned long now = millis();
-  utilSynchroniseEspClock(now);
+  utilSynchroniseEspClock();
   panelEngineMaintainInterlock(now);
   utilMaintainTelnetServer();
   panelEngineCheckInboundTraffic(now);
@@ -769,10 +758,11 @@ void initPanelBusSerial() {
 
 
 void initTimeSyncService() {
-  setenv("TZ", posixTimezone, 1); 
+  setenv("TZ", posixTimezone, 1);
   tzset();
-  timeClient.begin();
+  configTime(0, 0, ntpServerName);
 }
+
 
 
 void initMqttService() {
@@ -3728,27 +3718,12 @@ void utilFormatZoneLabel(int zoneNum, char* outBuf, size_t bufSize) {
 }
 
 
-void utilSynchroniseEspClock(unsigned long now) {
-
-  if (now - lastNtpAttemptTimeMs < ntpIntervalMs) {
-    return;
-  }
-  lastNtpAttemptTimeMs = now;
-
-
-  if (!timeClient.update()) {
-    return;
-  }
-
-  time_t epochTime = timeClient.getEpochTime();
-  struct timeval tv = { .tv_sec = epochTime, .tv_usec = 0 };
-  settimeofday(&tv, NULL);
-
-  if (!espClockHasFirstSync) {
+void utilSynchroniseEspClock() {
+  if (!espClockHasFirstSync && time(nullptr) > 1700000000) {
     espClockHasFirstSync = true;
-    ntpIntervalMs = postSyncNtpCheckIntervalMs; 
   }
 }
+
 
 
 long utilCalculatePanelClockDriftSeconds(PanelDateTime panelTime) {
