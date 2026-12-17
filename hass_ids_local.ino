@@ -473,7 +473,6 @@ struct ZoneStatus {
   bool isViolated;
   bool isTampered;
   bool isStayBypassed;
-  // bool isTriggered;
   char zoneName[PanelRxProtocol::DiscoverZonesFrame::NameTextLen + 1];
 };
 
@@ -504,7 +503,6 @@ struct PgmOutputStatus {
 
 struct AlarmPanelStatus {
   PanelDateTime panelClock;
-  // byte initStatusByte;
   char panelModelCode[PanelRxProtocol::DiscoverInitFrame::ProfileTextLen + 1];
   bool hasAcTrouble;
   bool hasSirenTrouble;
@@ -613,7 +611,6 @@ enum class HeartbeatStep {
 
 constexpr int panelRXBufferSize = 64;
 constexpr int panelTXBufferSize = 64;
-// constexpr byte hardwareAuthKey[] = {0x05, 0x03, 0x05, 0x02, 0x04, 0x01};
 
 constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a transmission
 constexpr unsigned long lockTimeoutMs = 300;
