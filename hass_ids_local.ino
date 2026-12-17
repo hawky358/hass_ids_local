@@ -2845,11 +2845,10 @@ void mqttMaintainConnection(unsigned long now) {
 
 bool mqttPublishHassDiscovery(const char* topic, const char* payload, bool retained = true) {
   if (mqttHassWipeBeforePublish) {
-    mqttClient.publish(topic, "", retained);
-    return;
+    return mqttClient.publish(topic, "", retained);
+
   }
-  mqttClient.publish(topic, payload, retained);
-  return;
+    return mqttClient.publish(topic, payload, retained);
 }
 
 
