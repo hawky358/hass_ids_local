@@ -581,7 +581,6 @@ enum class PanelResponseType {
   AlertEvent,                 // 44 4C ('D''L') with zone flags
   ZoneStatus,                 // 53 55 ('S''U') response (Zone Update)
   AuthSuccess,                // 41 01 ('A', 0x01) response
-  AuthRejected,               // 41 ('A') [other] response
   LogCleared,                 // 57 44 4C ('W''D''L') response
   UnknownRejection,
   Invalid,
@@ -1793,14 +1792,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
         // toTelnetClientSendLog("BOOT ENGINE: Auth approved..");
-      break;
-    }
-      
-    case PanelResponseType::AuthRejected:{
-      currentSystemState = SystemState::AuthenticationFailed;
-      
-      toTelnetClientSendLog("CRITICAL ERROR: PANEL REJECTED SECURITY TOKENS!");
-      toTelnetClientSendLog("CRITICAL ERROR: System  SystemState::AuthenticationFailed .");
       break;
     }
 
