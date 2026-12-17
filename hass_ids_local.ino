@@ -1133,23 +1133,44 @@ void panelEngineMessageHandler(unsigned long now) {
 
 
 void panelEngineCheckInboundTraffic(unsigned long now) {
+  namespace Common = PanelRxProtocol::Common;
+
   byte temporaryRxStorage[panelRXBufferSize];
   int freshBytesCount = fromPanelReceiveData(temporaryRxStorage, panelRXBufferSize);
 
   for (int i = 0; i < freshBytesCount; i++) {
+    // Drop leading noise before SOF ('S') when waiting for a new frame
+    if (rxIndex == 0 && temporaryRxStorage[i] != Common::SofMarker) {
+      continue;
+    }
+
     if (rxIndex < panelRXBufferSize) {
       rxBuffer[rxIndex] = temporaryRxStorage[i];
       rxIndex++;
     }
-    lastByteReceivedTimeMs = now; 
+    lastByteReceivedTimeMs = now;
+
+    if (rxIndex > Common::PayloadLengthOffset) {
+      int expectedLen = utilCalculateFrameSize(rxBuffer);
+      if (expectedLen > 0 &&
+          expectedLen <= panelRXBufferSize &&
+          rxIndex == expectedLen &&
+          rxBuffer[rxIndex - 1] == Common::EOFMarker) {
+        utilLogRawFrame("<-- fromPANEL: ", rxBuffer, rxIndex);
+        fromPanelProcessFrame(rxBuffer, rxIndex);
+        rxIndex = 0;
+      }
+    }
   }
-  
+
   if (rxIndex > 0 && (now - lastByteReceivedTimeMs > frameTimeoutMs)) {
     utilLogRawFrame("<-- fromPANEL: ", rxBuffer, rxIndex);
     fromPanelProcessFrame(rxBuffer, rxIndex);
-    rxIndex = 0; 
+    rxIndex = 0;
   }
 }
+
+
 
 
 void panelEngineMaintainInterlock(unsigned long now) {
@@ -2584,9 +2605,10 @@ void utilApplyChecksums(byte* frame) {
 }
 
 int utilCalculateFrameSize(const byte* frame) {
-  if (frame == NULL || frame[0] != PanelTxProtocol::Common::SofMarker) return 0;
-  byte embeddedLength = frame[3];
-  int totalFrameSize = embeddedLength + 7;
+  constexpr int FrameOverheadBytes = 7;
+  if (frame == NULL || frame[PanelTxProtocol::Common::SofMarkerOffset] != PanelTxProtocol::Common::SofMarker) return 0;
+  byte embeddedLength = frame[PanelTxProtocol::Common::PayloadLengthOffset];
+  int totalFrameSize = embeddedLength + FrameOverheadBytes;
 
   return totalFrameSize;
 }
