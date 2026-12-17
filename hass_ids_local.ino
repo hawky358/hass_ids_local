@@ -1378,7 +1378,7 @@ void toPanelSendTimeUpdate() {
   time_t nowSeconds;
   time(&nowSeconds);
   struct tm *timeStructure = localtime(&nowSeconds);
-
+  if (timeStructure == NULL) return;
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::TimeUpdateWriteFrame::MsgType;
   txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::TimeUpdateWriteFrame::PayloadLength;
@@ -3758,7 +3758,7 @@ long utilCalculatePanelClockDriftSeconds(PanelDateTime panelTime) {
   time_t nowSeconds;
   time(&nowSeconds);
   struct tm *timeStructure = localtime(&nowSeconds);
-
+  if (timeStructure == NULL) return;
   struct tm panelTm = *timeStructure; 
   
   panelTm.tm_year = (2000 + panelTime.year) - 1900;
@@ -4236,6 +4236,7 @@ void utilCliFormatEspTime(char* outBuf, size_t bufSize) {
     return;
   }
   struct tm* t = localtime(&now);
+  if (t == NULL) return;
   snprintf(outBuf, bufSize, "%04d-%02d-%02d %02d:%02d:%02d",
            t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
            t->tm_hour, t->tm_min, t->tm_sec);
