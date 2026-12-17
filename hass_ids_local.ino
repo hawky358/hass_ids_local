@@ -2465,16 +2465,12 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
 
     case EventCode::StayArmDisarmOffsetUser: { 
       const char* actionLabel = (outReport.eventState == 3) ? "Stay Armed" : "Stay Disarmed";
-      if (outReport.userOrZoneNumber > 130) {
-        int userNum = outReport.userOrZoneNumber - 130;
-        snprintf(outReport.summary, sizeof(outReport.summary),
-                 "Partition %d %s by User %d", outReport.partitionNumber, actionLabel, userNum);
-      } else {
-        snprintf(outReport.summary, sizeof(outReport.summary),
-                 "Partition %d %s by User %d", outReport.partitionNumber, actionLabel, outReport.userOrZoneNumber);
-      }
+      int userNum = (outReport.userOrZoneNumber > 130) ? (outReport.userOrZoneNumber - 130) : outReport.userOrZoneNumber;
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "Partition %d %s by User %d", outReport.partitionNumber, actionLabel, userNum);
       break;
     }
+
 
 
     case EventCode::BurglaryZoneAlarm: { 
