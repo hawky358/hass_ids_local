@@ -1723,6 +1723,9 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       if (currentSystemState != SystemState::Heartbeat) {
         break;
       }
+      if (!mqttReady) {
+        break;
+      }
 
       PanelContactIdReport cidReport;
       if (fromPanelParseDiscoverReport(buffer, length, cidReport)) {
@@ -1759,18 +1762,23 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       if (currentSystemState != SystemState::Heartbeat) {
         break;
       }
-      if (!mqttReady) break;
+      if (!mqttReady) {
+        break;
+      }
 
       PanelLogEvent logEvent;
-      if (fromPanelParseDiscoverLog(buffer, length, logEvent)) {
-        pendingLogEvent = logEvent;
-        char logLine[128];
-        snprintf(logLine, sizeof(logLine), "fromPANEL: [DL 20%02u-%02u-%02u %02u:%02u:%02u] %s",
-                 logEvent.timestamp.year, logEvent.timestamp.month, logEvent.timestamp.day,
-                 logEvent.timestamp.hour, logEvent.timestamp.minute, logEvent.timestamp.second,
-                 logEvent.summary);
-        toTelnetClientSendLog(logLine);
+      
+      if (!fromPanelParseDiscoverLog(buffer, length, logEvent)) {
+        break;
       }
+
+      pendingLogEvent = logEvent;
+      char logLine[128];
+      snprintf(logLine, sizeof(logLine), "fromPANEL: [DL 20%02u-%02u-%02u %02u:%02u:%02u] %s",
+                logEvent.timestamp.year, logEvent.timestamp.month, logEvent.timestamp.day,
+                logEvent.timestamp.hour, logEvent.timestamp.minute, logEvent.timestamp.second,
+                logEvent.summary);
+      toTelnetClientSendLog(logLine);
 
       currentSystemState = SystemState::AcknowledgeLog;
       break;
