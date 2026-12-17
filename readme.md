@@ -88,7 +88,7 @@ Before compiling, ensure all three project files (`hass_ids_local.ino`, `board_c
 * Ensure the **MQTT integration** is active in Home Assistant with Auto-Discovery enabled (`homeassistant` prefix).
 * On boot, the device automatically registers all active partitions, zones, PGMs, and diagnostic sensors under a single device.
 * **Entity Naming:** Zone names are read directly from the alarm panel's memory. However, the IDS X-Series panel does not store custom Partition or Stay Profile names (those were stored in the HYYP cloud), so they register with generic names (`Partition 1`, `Stay Profile 1`, etc.). You can rename them directly in Home Assistant, use custom dashboard cards, or map friendly names in Jinja templates for notifications.
-* If you later rename zones or update Stay Profiles on your alarm keypad, press the **Recreate Entities** button on the device page to re-read the panel's configuration and update Home Assistant without rebooting the ESP, or reboot your ESP for the same effect.
+* If you later rename zones or update Stay Profiles on your alarm keypad, press the **Resync Entity Names** button on the device page to re-read the panel's configuration and update Home Assistant without rebooting the ESP, or reboot your ESP for the same effect.
 
 
 ---

@@ -633,7 +633,8 @@ bool directoryPageSyncComplete = false;
 bool settingsPageSyncComplete = false;
 bool zoneSyncNeedsAuthNext = true;
 bool zonePageSyncComplete  = false;
-bool resyncRequested = false; 
+bool resyncRequested = false;
+bool mqttHassWipeBeforePublish = false;
 AlarmPanelStatus currentPanelStatus;
 PanelLogEvent pendingLogEvent;
 PanelContactIdReport pendingCidReport;
@@ -2645,6 +2646,15 @@ bool systemProcessCommand(const char* rawCommand) {
     return true;
   }
 
+  if (strcmp(cmd, "rebuild") == 0) {
+    mqttHassWipeBeforePublish = true;
+    mqttHassDiscoveryDirty    = true;
+    toTelnetClientSendLog("CMD: Rebuilding Home Assistant entities...");
+    return true;
+  }
+
+
+
   if (strcmp(cmd, "refresh") == 0) {
     mqttDetailStatusDirty = true;
     return true;
@@ -2823,6 +2833,14 @@ void mqttMaintainConnection(unsigned long now) {
   }
 
   mqttClient.loop();
+}
+
+
+bool mqttPublishHassDiscovery(const char* topic, const char* payload, bool retained = true) {
+  if (mqttHassWipeBeforePublish) {
+    mqttClient.publish(topic, "", retained);
+  }
+  return mqttClient.publish(topic, payload, retained);
 }
 
 
@@ -3304,7 +3322,7 @@ void mqttBuildHassRecreateEntitiesConfig(char* outBuf, size_t bufSize) {
   mqttBuildHassDeviceJson(devJson, sizeof(devJson));
 
   snprintf(outBuf, bufSize,
-           "{\"name\":\"Recreate Entities\",\"uniq_id\":\"%s\","
+           "{\"name\":\"Resync Entity Names\",\"uniq_id\":\"%s\","
            "\"cmd_t\":\"%s\",\"pl_prs\":\"resync\","
            "\"icon\":\"mdi:auto-fix\",\"ent_cat\":\"config\","
            "\"avty_t\":\"%s\",%s}",
@@ -3312,6 +3330,25 @@ void mqttBuildHassRecreateEntitiesConfig(char* outBuf, size_t bufSize) {
            topic_alarm_commands,
            topic_alarm_avail, devJson);
 }
+
+
+void mqttBuildHassRebuildEntitiesConfig(char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char devJson[192];
+
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), "rebuild_entities");
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Rebuild Entities (Debug)\",\"uniq_id\":\"%s\","
+           "\"cmd_t\":\"%s\",\"pl_prs\":\"rebuild\","
+           "\"ent_cat\":\"diagnostic\",\"icon\":\"mdi:refresh-auto\","
+           "\"avty_t\":\"%s\",%s}",
+           uniqId,
+           topic_alarm_commands,
+           topic_alarm_avail, devJson);
+}
+
 
 
 void mqttBuildHassPgmSwitchConfig(int pgmNum, const char* pgmName, char* outBuf, size_t bufSize) {
@@ -3382,21 +3419,21 @@ void mqttProcessHassDiscovery() {
 
     if (hasZones) {
       mqttBuildHassPartitionConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
-      mqttClient.publish(topicBuf, mqttJsonBuf, true);
+      mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
       snprintf(objId, sizeof(objId), "p%d_arm_away", p);
       mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
       mqttBuildHassArmAwayButtonConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
-      mqttClient.publish(topicBuf, mqttJsonBuf, true);
+      mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
       for (int prof = 1; prof <= 4; prof++) {
         snprintf(objId, sizeof(objId), "p%d_stay%d", p, prof);
         mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
         mqttBuildHassStayButtonConfig(p, prof, mqttJsonBuf, sizeof(mqttJsonBuf));
-        mqttClient.publish(topicBuf, mqttJsonBuf, true);
+        mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
       }
     } else {
-      mqttClient.publish(topicBuf, "", true);
+      mqttPublishHassDiscovery(topicBuf, "", true);
     }
 
 
@@ -3404,9 +3441,9 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", objId);
     if (hasZones) {
       mqttBuildHassPartitionStatusConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
-      mqttClient.publish(topicBuf, mqttJsonBuf, true);
+      mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
     } else {
-      mqttClient.publish(topicBuf, "", true);
+      mqttPublishHassDiscovery(topicBuf, "", true);
     }
 
 
@@ -3426,18 +3463,18 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", objId);
     if (isConfigured) {
       mqttBuildHassZoneSensorConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
-      mqttClient.publish(topicBuf, mqttJsonBuf, true);
+      mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
     } else {
-      mqttClient.publish(topicBuf, "", true);
+      mqttPublishHassDiscovery(topicBuf, "", true);
     }
 
     snprintf(objId, sizeof(objId), "z%d_byp", z);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "switch", objId);
     if (isConfigured) {
       mqttBuildHassZoneBypassConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
-      mqttClient.publish(topicBuf, mqttJsonBuf, true);
+      mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
     } else {
-      mqttClient.publish(topicBuf, "", true);
+      mqttPublishHassDiscovery(topicBuf, "", true);
     }
 
     mqttHassDiscoveryStep++;
@@ -3448,7 +3485,7 @@ void mqttProcessHassDiscovery() {
   if (mqttHassDiscoveryStep == 72) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "sensor", "last_event");
     mqttBuildHassLastEventConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
-    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
@@ -3459,23 +3496,23 @@ void mqttProcessHassDiscovery() {
   if (mqttHassDiscoveryStep == 73) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_ac");
     mqttBuildHassTroubleSensorConfig("AC Trouble", "tr_ac", "ac", mqttJsonBuf, sizeof(mqttJsonBuf));
-    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_battery");
     mqttBuildHassTroubleSensorConfig("Battery Trouble", "tr_battery", "battery", mqttJsonBuf, sizeof(mqttJsonBuf));
-    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_siren");
     mqttBuildHassTroubleSensorConfig("Siren Trouble", "tr_siren", "siren", mqttJsonBuf, sizeof(mqttJsonBuf));
-    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "tr_tamper");
     mqttBuildHassTroubleSensorConfig("Tamper Trouble", "tr_tamper", "tamper", mqttJsonBuf, sizeof(mqttJsonBuf));
-    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", "panel_link");
     mqttBuildHassPanelLinkSensorConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
-    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
 
 
@@ -3484,15 +3521,20 @@ void mqttProcessHassDiscovery() {
   }
 
 
-  // Step 74: Configuration utility button (Recreate Entities -> resync)
+  // Step 74: Configuration utility buttons (Recreate Entities & Rebuild Entities (Debug))
   if (mqttHassDiscoveryStep == 74) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", "recreate_entities");
     mqttBuildHassRecreateEntitiesConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
-    mqttClient.publish(topicBuf, mqttJsonBuf, true);
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
+
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", "rebuild_entities");
+    mqttBuildHassRebuildEntitiesConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
+    mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
     mqttHassDiscoveryStep++;
     return;
   }
+
 
   // Steps 75..90: PGM Outputs 1..16 (Switch for configured PGMs)
   if (mqttHassDiscoveryStep < 91) {
@@ -3503,15 +3545,15 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "switch", objId);
     if (pgm.configured) {
       mqttBuildHassPgmSwitchConfig(pgmNum, pgm.name, mqttJsonBuf, sizeof(mqttJsonBuf));
-      mqttClient.publish(topicBuf, mqttJsonBuf, true);
+      mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
     } else {
-      mqttClient.publish(topicBuf, "", true);
+      mqttPublishHassDiscovery(topicBuf, "", true);
     }
 
     // Clear legacy pgm<n>_mode select entities from Home Assistant
     snprintf(objId, sizeof(objId), "pgm%d_mode", pgmNum);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "select", objId);
-    mqttClient.publish(topicBuf, "", true);
+    mqttPublishHassDiscovery(topicBuf, "", true);
 
     mqttHassDiscoveryStep++;
     return;
@@ -3523,6 +3565,10 @@ void mqttProcessHassDiscovery() {
 
   mqttHassDiscoveryDirty = false;
   mqttHassDiscoveryStep  = 0;
+  if (!mqttHassWipeBeforePublish){
+    mqttHassWipeBeforePublish = false;
+    resyncRequested = true;
+  }
   toTelnetClientSendLog("MQTT: Home Assistant discovery configs published.");
 }
 
