@@ -649,7 +649,7 @@ constexpr char otaName[] = "HYYP_Local";
 WiFiClient espClient;           
 PubSubClient mqttClient(espClient); 
 bool telnetQuietMode = false;
-
+bool mqttReady = false;
 
 constexpr char topic_alarm_status[]   = "ids/alarm/alarm_status";
 constexpr char topic_alarm_details[]  = "ids/alarm/alarm_details";
@@ -1086,7 +1086,7 @@ void panelEngineManageTimeSync(unsigned long now) {
 
 
 void panelEngineMessageHandler(unsigned long now) {
-  bool mqttReady = mqttClient.connected();
+  mqttReady = mqttClient.connected();
 
   // Drain pending 44 4C (DL) Log Event
   if (pendingLogEvent.summary[0] != '\0') {
@@ -1738,6 +1738,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       if (currentSystemState != SystemState::Heartbeat) {
         break;
       }
+      if (!mqttReady) break;
 
       PanelLogEvent logEvent;
       if (fromPanelParseDiscoverLog(buffer, length, logEvent)) {
