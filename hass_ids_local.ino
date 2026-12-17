@@ -622,7 +622,7 @@ constexpr unsigned long busIdleTimeoutMs = 50;
 constexpr unsigned long authTimeoutMs = 250;
 constexpr unsigned long discoveryIntervalMs = 2000;
 constexpr unsigned long heartbeatIntervalMs = 250;
-constexpr unsigned long stateWatchDogTimeoutMs = 30000;
+constexpr unsigned long stateWatchDogTimeoutMs = 10000;
 constexpr unsigned long panelLinkWatchdogCheckIntervalMs = 1000;
 constexpr unsigned long panelLinkTimeoutMs = 15000; 
 
@@ -705,11 +705,7 @@ bool panelClockRequiresSync = false;
 //  Debugging memory tracker (Watermarks)
 // ----------------------------------------------------------------------------
 
-static uint32_t minFreeHeap = 0xFFFFFFFF, minMaxBlock = 0xFFFFFFFF;
-static unsigned long lastHeapCheckMs = 0;
-
-
-
+uint32_t minFreeHeap = 0xFFFFFFFF, minMaxBlock = 0xFFFFFFFF;
 
 
 // ============================================================================
@@ -1804,7 +1800,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       currentSystemState = SystemState::AuthenticationFailed;
       
       toTelnetClientSendLog("CRITICAL ERROR: PANEL REJECTED SECURITY TOKENS!");
-      toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
+      toTelnetClientSendLog("CRITICAL ERROR: System  SystemState::AuthenticationFailed .");
       break;
     }
 
@@ -1818,7 +1814,7 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       currentSystemState = SystemState::AuthenticationFailed;
       
       toTelnetClientSendLog("CRITICAL ERROR: UNKNOWN PANEL REJECTION!");
-      toTelnetClientSendLog("CRITICAL ERROR: System frozen in SystemState::AuthenticationFailed for security.");
+      toTelnetClientSendLog("CRITICAL ERROR: System  SystemState::AuthenticationFailed .");
       break;
     }
 
