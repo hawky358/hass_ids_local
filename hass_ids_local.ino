@@ -3646,7 +3646,6 @@ int utilDecodeContactIdDigits(const byte* buffer, int offset, int count) {
 
 
 void utilRecalculateStayBypassedZones() {
-  bool anyClears = false;
 
   for (int z = 1; z <= 64; z++) {
     bool stayBypassed = false;
@@ -3667,16 +3666,12 @@ void utilRecalculateStayBypassedZones() {
         currentPanelStatus.zones[z].isBypassed = true;
       } else {
         currentPanelStatus.zones[z].isBypassed = false;
-        anyClears = true;
       }
     }
 
     currentPanelStatus.zones[z].isStayBypassed = stayBypassed;
   }
 
-  if (anyClears) {
-    toPanelSendDiscoverZoneStatus();
-  }
 }
 
 
