@@ -4155,10 +4155,10 @@ void toTelnetPrintSingleZone(int zoneNum) {
 
 void toTelnetPrintPartitions() {
   toTelnetClientSendLog("=== PARTITION ALLOCATIONS ===");
-  char line[160];
+  char line[240];
   for (int p = 1; p <= 8; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
-    char zonesStr[110] = "";
+    char zonesStr[240] = "";
     int pos = 0;
     for (int z = 1; z <= 64; z++) {
       if (part.allocatedZones[z] && pos < (int)sizeof(zonesStr) - 6) {
@@ -4178,10 +4178,10 @@ void toTelnetPrintPartitions() {
 
 void toTelnetPrintProfiles() {
   toTelnetClientSendLog("=== STAY PROFILES (BYPASS MASKS) ===");
-  char line[160];
+  char line[240];
   for (int prof = 1; prof <= 4; prof++) {
     const StayProfileZones& sp = currentPanelStatus.stayProfiles[prof];
-    char zonesStr[120] = "";
+    char zonesStr[240] = "";
     int pos = 0;
     for (int z = 1; z <= 64; z++) {
       if (sp.bypassedZones[z] && pos < (int)sizeof(zonesStr) - 6) {
