@@ -1045,12 +1045,16 @@ void panelEngineHandleHeartbeat(unsigned long now) {
 
 
 void panelEngineManageTimeSync(unsigned long now) {
-
+  static bool timeQuerySent = false;
+  
   if (!espClockHasFirstSync) {
     return;
   }
 
-  
+  if (waitingForPanelResponse) {
+    return;
+  }
+
   if (panelClockRequiresSync) {
     toPanelSendTimeUpdate();
     panelClockRequiresSync = false;
@@ -1059,9 +1063,13 @@ void panelEngineManageTimeSync(unsigned long now) {
 
 
   if (currentSystemState == SystemState::SyncTime) {
-    if (!waitingForPanelResponse && !currentPanelStatus.panelClock.isTimeValid && currentPanelStatus.panelClock.isDateValid) {
-      toPanelSendTimeSyncQuery();
+    if (!currentPanelStatus.panelClock.isDateValid || timeQuerySent) {
+      timeQuerySent = false;
+      currentSystemState = SystemState::Heartbeat;
+      return;
     }
+    timeQuerySent = true;
+    toPanelSendTimeSyncQuery();
     return;
   }
 
@@ -3856,7 +3864,7 @@ void fromTelnetProcessCommands() {
       return;
     }
     toTelnetClientSendLog("fromTELNET: Queueing raw frame...");
-    toPanelSendRawFrame(String(hexPayload).c_str());
+    toPanelSendRawFrame(hexPayload);
     return;
   }
 

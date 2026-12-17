@@ -1,2 +1,4 @@
 *secrets.h
 *.vscode
+*.co*
+*check*.md
