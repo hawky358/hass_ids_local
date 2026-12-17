@@ -1401,7 +1401,6 @@ void toPanelQueueAuthChallenge() {
   if (currentSystemState != SystemState::AuthenticationRequired) {
     postAuthReturnState = currentSystemState;
   }
-  panelEngineWaitForBusIdle();
   currentSystemState = SystemState::AuthenticationRequired;
   toPanelSendAuthChallenge();
 
