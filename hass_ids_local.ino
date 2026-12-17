@@ -1078,7 +1078,6 @@ void panelEngineManageTimeSync(unsigned long now) {
 
 
 void panelEngineMessageHandler(unsigned long now) {
-  mqttReady = mqttClient.connected();
 
   // Drain pending 44 4C (DL) Log Event
   if (pendingLogEvent.summary[0] != '\0') {
@@ -2787,9 +2786,11 @@ bool systemProcessCommand(const char* rawCommand) {
 
 void mqttMaintainConnection(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED) {
+    mqttReady = false;
     return;
   }
   if (!mqttEnabled) {
+    mqttReady = false;
     return;
   }
 
@@ -2827,8 +2828,9 @@ void mqttMaintainConnection(unsigned long now) {
     }
     return;
   }
-
+  
   mqttClient.loop();
+  mqttReady = mqttClient.connected();
 }
 
 
