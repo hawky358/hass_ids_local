@@ -633,7 +633,7 @@ bool directoryPageSyncComplete = false;
 bool settingsPageSyncComplete = false;
 bool zoneSyncNeedsAuthNext = true;
 bool zonePageSyncComplete  = false;
-
+bool resyncRequested = false; 
 AlarmPanelStatus currentPanelStatus;
 PanelLogEvent pendingLogEvent;
 PanelContactIdReport pendingCidReport;
@@ -953,6 +953,7 @@ void panelEngineDoFullResync() {
   zonePageSyncComplete      = false;
   zoneSyncNeedsAuthNext     = true;
   waitingForPanelResponse   = false;
+  resyncRequested           = false;
   currentSystemState        = SystemState::BootDiscovery;
 }
 
@@ -1014,7 +1015,9 @@ void panelEngineHandleZoneSync() {
 
 void panelEngineHandleHeartbeat(unsigned long now) {
   if (waitingForPanelResponse) return;
-
+  if (resyncRequested) {
+    panelEngineDoFullResync();
+  }
   if (now - lastHeartbeatTimeMs < heartbeatIntervalMs) return;
 
   lastHeartbeatTimeMs = now;
@@ -2637,7 +2640,7 @@ bool systemProcessCommand(const char* rawCommand) {
   const char* cmd = argv[0];
 
   if (strcmp(cmd, "resync") == 0) {
-    panelEngineDoFullResync();
+    resyncRequested = true;
     return true;
   }
 
