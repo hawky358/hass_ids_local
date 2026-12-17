@@ -3249,7 +3249,7 @@ void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
 
   snprintf(outBuf, bufSize,
            "{\"name\":\"Last Event\",\"uniq_id\":\"%s\","
-           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.msg }}\","
+           "\"stat_t\":\"%s\","
            "\"json_attr_t\":\"%s\","
            "\"icon\":\"mdi:bell-ring-outline\",\"avty_t\":\"%s\",%s}",
            uniqId,
