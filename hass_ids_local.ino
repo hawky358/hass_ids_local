@@ -1139,7 +1139,6 @@ void panelEngineCheckInboundTraffic(unsigned long now) {
   int freshBytesCount = fromPanelReceiveData(temporaryRxStorage, panelRXBufferSize);
 
   for (int i = 0; i < freshBytesCount; i++) {
-    // Drop leading noise before SOF ('S') when waiting for a new frame
     if (rxIndex == 0 && temporaryRxStorage[i] != Common::SofMarker) {
       continue;
     }
@@ -2078,7 +2077,7 @@ void fromPanelParseDiscoverZones(const byte* frame, int length) {
       break;
     }
   }
-  
+
   utilSanitizeJsonText(targetZone.zoneName);
 }
 
@@ -3877,6 +3876,7 @@ void fromTelnetProcessCommands() {
     toPanelSendRawFrame(String(hexPayload).c_str());
     return;
   }
+
 
   char* argv[5] = { NULL, NULL, NULL, NULL, NULL };
   int argc = 0;
