@@ -1398,7 +1398,6 @@ void toPanelSendTimeUpdate() {
 
 
 void toPanelQueueAuthChallenge() {
-  // toTelnetClientSendLog("BOOT ENGINE: Auth Challenge Queued. Moving to SystemState::AuthenticationRequired.");
 
   if (currentSystemState != SystemState::AuthenticationRequired) {
     postAuthReturnState = currentSystemState;
@@ -1971,7 +1970,6 @@ void fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
     return;
   }
 
-  // currentPanelStatus.initStatusByte = buffer[PanelRxProtocol::DiscoverInitFrame::StatusByteOffset];
 
   for (int i = 0; i < PanelRxProtocol::DiscoverInitFrame::ProfileTextLen; i++) {
     currentPanelStatus.panelModelCode[i] = (char)buffer[PanelRxProtocol::DiscoverInitFrame::ProfileTextOffset + i];
@@ -4253,52 +4251,6 @@ void utilCliFormatPanelTime(char* outBuf, size_t bufSize) {
 }
 
 
-void utilLogSystemState() {
-  const char* stateName = "UnknownState";
-
-  switch (currentSystemState) {
-    case SystemState::BootDiscovery:          stateName = "BootDiscovery";          break;
-    case SystemState::InitialAuth:            stateName = "InitialAuth";            break;
-    case SystemState::SyncDirectory:          stateName = "SyncDirectory";          break;
-    case SystemState::SyncSettings:           stateName = "SyncSettings";           break;
-    case SystemState::SyncZones:              stateName = "SyncZones";              break;
-    case SystemState::Heartbeat:              stateName = "Heartbeat";              break;
-    case SystemState::AcknowledgeLog:         stateName = "AcknowledgeLog";         break;
-    case SystemState::AcknowledgeReport:      stateName = "AcknowledgeReport";      break;
-    case SystemState::AuthenticationFailed:   stateName = "AuthenticationFailed";   break;
-    case SystemState::AuthenticationRequired: stateName = "AuthenticationRequired"; break;
-    case SystemState::DebugMode:              stateName = "DebugMode";              break;
-    case SystemState::SyncTime:               stateName = "SyncTime";               break;
-  }
-
-  char logBuf[64];
-  snprintf(logBuf, sizeof(logBuf), "System State: %s", stateName);
-  toTelnetClientSendLog(logBuf);
-}
-
-
-
-
-// void utilTrackHeap(unsigned long now) {
-//   static unsigned long lastHeapCheckMs = 0;
-//   if (now - lastHeapCheckMs < 1000) return;
-//   lastHeapCheckMs = now;
-
-//   CompatMemoryStats m = compatGetMemoryStats();
-//   if (m.freeHeap < minFreeHeap) {
-//     minFreeHeap = m.freeHeap;
-//     char buf[96];
-//     snprintf(buf, sizeof(buf), "MEM: New min heap = %u B (max block = %u B, frag = %u%%)",
-//              m.freeHeap, m.maxBlock, m.fragPct);
-//     toTelnetClientSendLog(buf);
-//   }
-//   if (m.maxBlock < minMaxBlock) {
-//     minMaxBlock = m.maxBlock;
-//   }
-// }
-
-
-
 #else
 
 
@@ -4307,7 +4259,6 @@ void utilLogSystemState() {
   inline void fromTelnetProcessCommands() {}
   inline void toTelnetClientSendLog(const char* msg) { (void)msg; }
   inline bool telnetActive() { return false; }
-  // inline void utilTrackHeap(unsigned long now) { (void)now; }
 
 
 #endif
