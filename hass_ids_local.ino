@@ -3573,7 +3573,7 @@ void mqttProcessHassDiscovery() {
 
   mqttHassDiscoveryDirty = false;
   mqttHassDiscoveryStep  = 0;
-  if (!mqttHassWipeBeforePublish){
+  if (mqttHassWipeBeforePublish){
     mqttHassWipeBeforePublish = false;
     resyncRequested = true;
   }
