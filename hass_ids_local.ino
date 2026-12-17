@@ -1368,7 +1368,9 @@ void toPanelSendTimeUpdate() {
   time_t nowSeconds;
   time(&nowSeconds);
   struct tm *timeStructure = localtime(&nowSeconds);
-  if (timeStructure == NULL) return;
+  if (timeStructure == NULL){
+    return;
+  }
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
   txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = PanelTxProtocol::TimeUpdateWriteFrame::MsgType;
   txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = PanelTxProtocol::TimeUpdateWriteFrame::PayloadLength;
@@ -3738,7 +3740,9 @@ long utilCalculatePanelClockDriftSeconds(PanelDateTime panelTime) {
   time_t nowSeconds;
   time(&nowSeconds);
   struct tm *timeStructure = localtime(&nowSeconds);
-  if (timeStructure == NULL) return;
+  if (timeStructure == NULL){
+    return -1;
+  }
   struct tm panelTm = *timeStructure; 
   
   panelTm.tm_year = (2000 + panelTime.year) - 1900;
