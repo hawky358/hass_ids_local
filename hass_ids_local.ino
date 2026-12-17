@@ -787,7 +787,7 @@ void initPgmOutputConfigs() {
 
   if (userPgmOutputs[0] == '\0') return;
 
-  char scratch[256];
+  char scratch[512];
   strlcpy(scratch, userPgmOutputs, sizeof(scratch));
 
   char* entry = strtok(scratch, ",");
