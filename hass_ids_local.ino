@@ -1009,6 +1009,7 @@ void panelEngineHandleHeartbeat(unsigned long now) {
   if (waitingForPanelResponse) return;
   if (resyncRequested) {
     panelEngineDoFullResync();
+    return;
   }
   if (now - lastHeartbeatTimeMs < heartbeatIntervalMs) return;
 
