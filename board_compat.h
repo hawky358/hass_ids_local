@@ -81,7 +81,7 @@ inline CompatMemoryStats compatGetMemoryStats() {
   stats.freeStack  = ESP.getFreeContStack();
   stats.totalStack = 4096;
 
-  constexpr uint32_t approxTotalHeap = 49152; // ~48 KB user heap
+  constexpr uint32_t approxTotalHeap = 49152; // ~48 KB
   stats.heapUsedPct = (stats.freeHeap < approxTotalHeap)
                         ? (((approxTotalHeap - stats.freeHeap) * 100) / approxTotalHeap)
                         : 0;

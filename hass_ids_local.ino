@@ -248,6 +248,21 @@ namespace PanelRxProtocol { //From panel
   }
 
 
+  namespace DiscoverReportEventCode {
+    constexpr uint16_t BurglaryZoneAlarm          = 130; // Unconfirmed
+    constexpr uint16_t InteriorBurglaryZoneAlarm  = 132; // Unconfirmed
+    constexpr uint16_t PerimeterBurglaryZoneAlarm = 136;
+    constexpr uint16_t Tamper                     = 137; // Unconfirmed
+    constexpr uint16_t SystemBatteryLowRestore    = 302; // Unconfirmed
+    constexpr uint16_t AwayArmDisarmOffsetUser    = 400;
+    constexpr uint16_t AwayArmDisarmUser          = 401;
+    constexpr uint16_t AlarmCanceledByUser        = 406;
+    constexpr uint16_t KeyswitchRemoteArmDisarm   = 409;
+    constexpr uint16_t StayArmDisarmOffsetUser    = 441;
+  }
+
+
+
 
 }
 
@@ -2378,11 +2393,11 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
       PanelRxProtocol::DiscoverReportsAvailableFrame::UserOrZoneLen);
 
   const char* stateLabel = (outReport.eventState == 3) ? "Restore/Close" : "Event/Open";
-
+  namespace EventCode = PanelRxProtocol::DiscoverReportEventCode;
   switch (outReport.eventCode) {
 
 
-     case 400: { // Away Arm / Disarm by User (target = 130 + userNumber)
+     case EventCode::AwayArmDisarmOffsetUser: {
       const char* actionLabel = (outReport.eventState == 3) ? "Armed Away" : "Disarmed";
       int userNum = (outReport.userOrZoneNumber > 130) ? (outReport.userOrZoneNumber - 130) : outReport.userOrZoneNumber;
       snprintf(outReport.summary, sizeof(outReport.summary),
@@ -2390,7 +2405,7 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
       break;
     }
 
-    case 401: { // Away Arm / Disarm by User
+    case EventCode::AwayArmDisarmUser: { 
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d %s (Away) by User %d",
                outReport.partitionNumber,
@@ -2402,7 +2417,7 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
 
 
 
-    case 406: { // Alarm Canceled by User
+    case EventCode::AlarmCanceledByUser: { 
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d Alarm Canceled by User %d",
                outReport.partitionNumber, outReport.userOrZoneNumber);
@@ -2411,7 +2426,7 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
 
 
 
-    case 409: { // Keyswitch / Remote Arm Away / Disarm
+    case EventCode::KeyswitchRemoteArmDisarm: { 
       const char* actionLabel = (outReport.eventState == 3) ? "Armed Away" : "Disarmed";
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d %s via Keyswitch/Remote", outReport.partitionNumber, actionLabel);
@@ -2419,7 +2434,7 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
     }
 
     
-    case 132: { // Interior Burglary Zone Alarm
+    case EventCode::InteriorBurglaryZoneAlarm: { 
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d Interior Burglary %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
@@ -2427,7 +2442,7 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
     }
 
 
-    case 136: { // Outdoor / Perimeter Burglary Zone Alarm
+    case EventCode::PerimeterBurglaryZoneAlarm: { 
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d Perimeter Burglary %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
@@ -2435,7 +2450,7 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
     }
 
 
-    case 441: { // Stay Arm / Disarm by User (target = 130 + userNumber)
+    case EventCode::StayArmDisarmOffsetUser: { 
       const char* actionLabel = (outReport.eventState == 3) ? "Stay Armed" : "Stay Disarmed";
       if (outReport.userOrZoneNumber > 130) {
         int userNum = outReport.userOrZoneNumber - 130;
@@ -2449,36 +2464,23 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
     }
 
 
-    case 130: { // Burglary Zone Alarm
+    case EventCode::BurglaryZoneAlarm: { 
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d Burglary %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
       break;
     }
 
-    case 137: { // Tamper
+    case EventCode::Tamper: { 
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d Tamper %s on Zone %d",
                outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
       break;
     }
 
-    case 570: { // Zone Bypass / Unbypass
-      snprintf(outReport.summary, sizeof(outReport.summary),
-               "Partition %d Zone %d %s",
-               outReport.partitionNumber, outReport.userOrZoneNumber,
-               (outReport.eventState == 3) ? "Unbypassed" : "Bypassed");
-      break;
-    }
 
-    case 301: { // AC Mains Loss / Restore
-      snprintf(outReport.summary, sizeof(outReport.summary),
-               "System AC Power %s",
-               (outReport.eventState == 3) ? "Restored" : "Lost");
-      break;
-    }
 
-    case 302: { // System Battery Low / Restore
+    case EventCode::SystemBatteryLowRestore: {
       snprintf(outReport.summary, sizeof(outReport.summary),
                "System Battery %s",
                (outReport.eventState == 3) ? "Restored" : "Low");
