@@ -395,7 +395,7 @@ namespace PanelTxProtocol {
     constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
     constexpr int PartitionOffset   = 12;   // Index for the partition target parameter byte
-    constexpr int ModeByteOffset    = 13;   // Index for the armed state profile configuration byte+ LEN + A + A + 6 PIN + Part + Mode + VAL + CHK + 'd'
+    constexpr int ModeByteOffset    = 13;   // Index for the armed state profile configuration byte
   }
 
 
@@ -3668,7 +3668,6 @@ void utilRecalculateStayBypassedZones() {
 }
 
 
-// Overload 1: Arm / Stay / Disarm actions
 void utilSetPendingAction(int partitionNum, bool setArm, bool stayArm, int stayProfileNum) {
   memset(&pendingAction, 0, sizeof(PanelPendingAction));
 
@@ -3684,7 +3683,7 @@ void utilSetPendingAction(int partitionNum, bool setArm, bool stayArm, int stayP
   }
 }
 
-// Overload 2: Zone Bypass / Unbypass actions
+
 void utilSetPendingAction(int zoneNum, bool setBypass) {
   memset(&pendingAction, 0, sizeof(PanelPendingAction));
 
@@ -3696,7 +3695,6 @@ void utilSetPendingAction(int zoneNum, bool setBypass) {
 }
 
 
-// Overload 3: PGM / Output Activation actions (0=Off, 1=On, 2=Pulse)
 void utilSetPendingAction(int pgmNum, byte actionCode) {
   memset(&pendingAction, 0, sizeof(PanelPendingAction));
 
