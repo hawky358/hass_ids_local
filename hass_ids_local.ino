@@ -767,9 +767,9 @@ void initPanelBusSerial() {
 
 
 void initTimeSyncService() {
+  configTime(0, 0, ntpServerName);
   setenv("TZ", posixTimezone, 1);
   tzset();
-  configTime(0, 0, ntpServerName);
 }
 
 
