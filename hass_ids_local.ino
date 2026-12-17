@@ -702,7 +702,6 @@ static unsigned long lastHeapCheckMs = 0;
 // ============================================================================
 
 void setup() {
-  initHardwarePins();
   initWiFiNetwork();
   initMqttService();
   initOTAService();
@@ -731,15 +730,10 @@ void loop() {
 }
 
 
-void initHardwarePins() {
-  pinMode(fromPanelPin, INPUT);
-  pinMode(toPanelPin, OUTPUT);
-}
-
-
 void initWiFiNetwork() {
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+  compatDisableWiFiSleep();
   WiFi.begin(wifi_ssid, wifi_password); 
 }
 

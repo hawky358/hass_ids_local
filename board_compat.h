@@ -15,6 +15,11 @@
     return "ESP8266";
   }
 
+  inline void compatDisableWiFiSleep() {
+    WiFi.setSleepMode(WiFiSleepType::WIFI_NONE_SLEEP);
+  }
+
+
 #elif defined(ESP32)
   #include <WiFi.h>
   #include <ESPmDNS.h>
@@ -33,9 +38,15 @@
     return "ESP32";
   }
 
+  inline void compatDisableWiFiSleep() {
+    WiFi.setSleep(false);
+  }
+
 #else
   #error "Unsupported board! Please compile for ESP8266 or ESP32."
 #endif
+
+
 
 // ============================================================================
 // 2. Unified Telnet Client Accept
