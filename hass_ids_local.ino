@@ -224,7 +224,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType                  = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType              = 0x4E; // 'N' (Negative Acknowledgment Category)
     constexpr byte CommandCodeNotAllowed    = 0x07; // Command rejected (partition not ready / zone not bypassable)
-    constexpr int FrameSize              = 9;    // S + H + SEQ + LEN + N + Code + CHK1 + CHK2 + 'd'
+    constexpr int FrameSize              = 9;    // S + H + SEQ + LEN + N + Code + VAL + CHK + 'd'
   }
 
 
@@ -1096,7 +1096,7 @@ void panelEngineMessageHandler(unsigned long now) {
     memset(&pendingLogEvent, 0, sizeof(PanelLogEvent));
   }
 
-  // Drain pending 53 72 (DR) Contact ID Report
+  // Drain pending 44 52 (DR) Contact ID Report
   if (pendingCidReport.summary[0] != '\0') {
     mqttBuildReportEventJson(pendingCidReport, mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
@@ -3521,14 +3521,12 @@ void mqttProcessHassDiscovery() {
     mqttBuildHassPanelLinkSensorConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
     mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
-
-
     mqttHassDiscoveryStep++;
     return;
   }
 
 
-  // Step 74: Configuration utility buttons (Recreate Entities & Rebuild Entities (Debug))
+  // Step 74: Configuration utility buttons (Resync Entities & Rebuild Entities (Debug))
   if (mqttHassDiscoveryStep == 74) {
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", "recreate_entities");
     mqttBuildHassRecreateEntitiesConfig(mqttJsonBuf, sizeof(mqttJsonBuf));
