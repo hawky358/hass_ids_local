@@ -2078,6 +2078,8 @@ void fromPanelParseDiscoverZones(const byte* frame, int length) {
       break;
     }
   }
+  
+  utilSanitizeJsonText(targetZone.zoneName);
 }
 
 
