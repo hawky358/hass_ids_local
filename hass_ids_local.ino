@@ -44,6 +44,12 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 //  1. PROTOCOL DEFINITIONS (INBOUND & OUTBOUND)
 // ============================================================================
 
+constexpr int MaxZones        = 64;
+constexpr int MaxPartitions   = 8;
+constexpr int MaxStayProfiles = 4;
+constexpr int MaxPgms         = 16;
+
+
 // ============================================================================
 //  INBOUND PROTOCOL CONFIGURATION (PANEL -> ESP)
 // ============================================================================
@@ -392,7 +398,7 @@ namespace PanelTxProtocol {
       constexpr byte StayBase           = 0x02; // Lower nibble for Stay Arm (0x12..0x42)
       constexpr int  ProfileShift       = 4;    // Upper nibble carries Stay Profile (1..4)
       constexpr int  MinStayProfile     = 1;
-      constexpr int  MaxStayProfile     = 4;
+      constexpr int  MaxStayProfile     = MaxStayProfiles;
       constexpr int  DefaultStayProfile = 1;
     }
   }
@@ -441,7 +447,7 @@ namespace PanelTxProtocol {
     constexpr int OutputOffset      = 12; 
     constexpr int ActionOffset      = 13;
     constexpr int MinPgmOutputPort = 1;
-    constexpr int MaxPgmOutputPort = 16;
+    constexpr int MaxPgmOutputPort = MaxPgms;
 
     // ACTION MODES
     
@@ -487,7 +493,7 @@ struct ZoneStatus {
 struct PartitionStatus {
   uint8_t partitionNumber;    // 1-indexed human partition number (1 to 8)
   byte activeStayProfile;
-  bool allocatedZones[65];    // 1-indexed: allocatedZones[1] corresponds to Zone 1 (index 0 unused)
+  bool allocatedZones[MaxZones + 1];    // 1-indexed: allocatedZones[1] corresponds to Zone 1 (index 0 unused)
   bool isAlarming;
   bool isArmed;
   bool isStayArmed;
@@ -496,7 +502,7 @@ struct PartitionStatus {
 
 struct StayProfileZones {
   uint8_t stayProfileNumber;  // 1-indexed human stay profile number (1 to 4)
-  bool bypassedZones[65];     // 1-indexed: bypassedZones[1] corresponds to Zone 1 (index 0 unused)
+  bool bypassedZones[MaxZones + 1];     // 1-indexed: bypassedZones[1] corresponds to Zone 1 (index 0 unused)
 };
 
 
@@ -515,10 +521,10 @@ struct AlarmPanelStatus {
   bool hasSirenTrouble;
   bool hasBatteryTrouble;
   bool hasTamperTrouble;
-  ZoneStatus zones[65];               // 1-indexed: zones[1] corresponds to Zone 1 (index 0 unused)
-  PartitionStatus partitions[9];      // 1-indexed: partitions[1] corresponds to Partition 1 (index 0 unused)
-  StayProfileZones stayProfiles[5];   // 1-indexed: stayProfiles[1] corresponds to Stay Profile 1 (index 0 unused)
-  PgmOutputStatus pgms[17]; // 1-based indexing (1..16)
+  ZoneStatus zones[MaxZones + 1];               // 1-indexed: zones[1] corresponds to Zone 1 (index 0 unused)
+  PartitionStatus partitions[MaxPartitions + 1];      // 1-indexed: partitions[1] corresponds to Partition 1 (index 0 unused)
+  StayProfileZones stayProfiles[MaxStayProfiles + 1];   // 1-indexed: stayProfiles[1] corresponds to Stay Profile 1 (index 0 unused)
+  PgmOutputStatus pgms[MaxPgms + 1]; // 1-based indexing (1..16)
   bool panelLinkUp;
 
 };
@@ -785,7 +791,7 @@ void initMqttService() {
 
 
 void initPgmOutputConfigs() {
-  for (int i = 1; i <= 16; i++) {
+  for (int i = 1; i <= MaxPgms; i++) {
     currentPanelStatus.pgms[i].configured = false;
     currentPanelStatus.pgms[i].isPulse    = true;
     currentPanelStatus.pgms[i].isOn       = false;
@@ -828,7 +834,7 @@ void initPgmOutputConfigs() {
         name[--len] = '\0';
       }
 
-      if (num >= 1 && num <= 16 && name[0] != '\0') {
+      if (num >= 1 && num <= MaxPgms && name[0] != '\0') {
         currentPanelStatus.pgms[num].configured = true;
         currentPanelStatus.pgms[num].isPulse    = isPulseMode;
         strlcpy(currentPanelStatus.pgms[num].name, name, sizeof(currentPanelStatus.pgms[num].name));
@@ -2191,7 +2197,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
 
-      if (partNum >= 1 && partNum <= 8) {
+      if (partNum >= 1 && partNum <= MaxPartitions) {
         currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         utilRecalculateStayBypassedZones();
       }
@@ -2206,7 +2212,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = profNum;
 
-      if (partNum >= 1 && partNum <= 8) {
+      if (partNum >= 1 && partNum <= MaxPartitions) {
         if (currentPanelStatus.partitions[partNum].activeStayProfile != profNum) {
           currentPanelStatus.partitions[partNum].activeStayProfile = profNum;
         }
@@ -2234,7 +2240,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
 
-      if (partNum >= 1 && partNum <= 8) {
+      if (partNum >= 1 && partNum <= MaxPartitions) {
         currentPanelStatus.partitions[partNum].isArmed           = false;
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
@@ -2306,7 +2312,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
 
-      if (partNum >= 1 && partNum <= 8) {
+      if (partNum >= 1 && partNum <= MaxPartitions) {
         currentPanelStatus.partitions[partNum].isArmed           = false;
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
@@ -2680,7 +2686,7 @@ bool systemProcessCommand(const char* rawCommand) {
 
     if (argc >= 3) {
       int parsedProf = atoi(argv[2]);
-      if (parsedProf >= 1 && parsedProf <= 4 && strlen(argv[2]) == 1) {
+      if (parsedProf >= 1 && parsedProf <= MaxStayProfiles && strlen(argv[2]) == 1) {
         profileNum = parsedProf;
         if (argc >= 4) pinToUse = argv[3];
       } else {
@@ -2890,11 +2896,11 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
 
 
   bool firstPart = true;
-  for (int p = 1; p <= 8; p++) {
+  for (int p = 1; p <= MaxPartitions; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
 
     bool hasZones = false;
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       if (part.allocatedZones[z]) {
         hasZones = true;
         break;
@@ -2937,7 +2943,7 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
   }
 
   bool firstPgm = true;
-  for (int i = 1; i <= 16; i++) {
+  for (int i = 1; i <= MaxPgms; i++) {
     if (!currentPanelStatus.pgms[i].configured) continue;
     if ((size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos,
@@ -2964,7 +2970,7 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
   pos += snprintf(outBuf + pos, bufSize - pos, "{\"zones\":[");
 
   bool firstZone = true;
-  for (int z = 1; z <= 64; z++) {
+  for (int z = 1; z <= MaxZones; z++) {
     const ZoneStatus& zn = currentPanelStatus.zones[z];
     if (zn.zoneName[0] == '\0' || (uint8_t)zn.zoneName[0] == 0xFF) {
       continue;
@@ -2985,10 +2991,10 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
   }
 
   bool firstPart = true;
-  for (int p = 1; p <= 8; p++) {
+  for (int p = 1; p <= MaxPartitions; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
     bool hasZones = false;
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       if (part.allocatedZones[z]) {
         hasZones = true;
         break;
@@ -3004,7 +3010,7 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
       firstPart = false;
 
       bool firstAlloc = true;
-      for (int z = 1; z <= 64; z++) {
+      for (int z = 1; z <= MaxZones; z++) {
         if (part.allocatedZones[z] && (size_t)pos < bufSize) {
           pos += snprintf(outBuf + pos, bufSize - pos,
                           "%s%d",
@@ -3024,7 +3030,7 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
     pos += snprintf(outBuf + pos, bufSize - pos, "],\"stay_profiles\":[");
   }
 
-  for (int prof = 1; prof <= 4; prof++) {
+  for (int prof = 1; prof <= MaxStayProfiles; prof++) {
     const StayProfileZones& sp = currentPanelStatus.stayProfiles[prof];
     if ((size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos,
@@ -3033,7 +3039,7 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
                       prof);
 
       bool firstByp = true;
-      for (int z = 1; z <= 64; z++) {
+      for (int z = 1; z <= MaxZones; z++) {
         if (sp.bypassedZones[z] && (size_t)pos < bufSize) {
           pos += snprintf(outBuf + pos, bufSize - pos,
                           "%s%d",
@@ -3106,7 +3112,7 @@ int utilAppendZoneFlagArray(char* outBuf, size_t bufSize, int pos, const char* k
   pos += snprintf(outBuf + pos, bufSize - pos, "\"%s\":[", keyName);
 
   bool first = true;
-  for (int z = 1; z <= 64; z++) {
+  for (int z = 1; z <= MaxZones; z++) {
     const ZoneStatus& zn = currentPanelStatus.zones[z];
     bool match = false;
     if (flagType == 0) match = zn.isViolated;
@@ -3411,7 +3417,7 @@ void mqttProcessHassDiscovery() {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
 
     bool hasZones = false;
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       if (part.allocatedZones[z]) {
         hasZones = true;
         break;
@@ -3430,7 +3436,7 @@ void mqttProcessHassDiscovery() {
       mqttBuildHassArmAwayButtonConfig(p, mqttJsonBuf, sizeof(mqttJsonBuf));
       mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
 
-      for (int prof = 1; prof <= 4; prof++) {
+      for (int prof = 1; prof <= MaxStayProfiles; prof++) {
         snprintf(objId, sizeof(objId), "p%d_stay%d", p, prof);
         mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "button", objId);
         mqttBuildHassStayButtonConfig(p, prof, mqttJsonBuf, sizeof(mqttJsonBuf));
@@ -3641,12 +3647,12 @@ int utilDecodeContactIdDigits(const byte* buffer, int offset, int count) {
 
 void utilRecalculateStayBypassedZones() {
 
-  for (int z = 1; z <= 64; z++) {
+  for (int z = 1; z <= MaxZones; z++) {
     bool stayBypassed = false;
 
-    for (int p = 1; p <= 8; p++) {
+    for (int p = 1; p <= MaxPartitions; p++) {
       byte profNum = currentPanelStatus.partitions[p].activeStayProfile;
-      if (profNum >= 1 && profNum <= 4 &&
+      if (profNum >= 1 && profNum <= MaxStayProfiles &&
           currentPanelStatus.partitions[p].allocatedZones[z] &&
           currentPanelStatus.stayProfiles[profNum].bypassedZones[z]) {
         stayBypassed = true;
@@ -3714,7 +3720,7 @@ void utilSetPendingAction(int pgmNum, byte actionCode) {
 void utilFormatZoneLabel(int zoneNum, char* outBuf, size_t bufSize) {
   if (outBuf == NULL || bufSize == 0) return;
 
-  const char* zoneName = (zoneNum >= 1 && zoneNum <= 64) ? currentPanelStatus.zones[zoneNum].zoneName : "";
+  const char* zoneName = (zoneNum >= 1 && zoneNum <= MaxZones) ? currentPanelStatus.zones[zoneNum].zoneName : "";
   if (zoneName[0] != '\0' && (uint8_t)zoneName[0] != 0xFF) {
     snprintf(outBuf, bufSize, "%s (Zone %d)", zoneName, zoneNum);
   } else {
@@ -4042,7 +4048,7 @@ void toTelnetPrintStatus() {
   toTelnetClientSendLog(line);
 
   toTelnetClientSendLog("--- Partitions ---");
-  for (int p = 1; p <= 8; p++) {
+  for (int p = 1; p <= MaxPartitions p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
     char armState[24] = "DISARMED";
     if (part.isArmed) {
@@ -4079,7 +4085,7 @@ void toTelnetPrintZones(const char* filterArg) {
   if (filterArg == NULL || filterArg[0] == '\0') {
     toTelnetClientSendLog("=== CONFIGURED ZONES ===");
     int shown = 0;
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       const ZoneStatus& zone = currentPanelStatus.zones[z];
       if (zone.zoneName[0] != '\0' || zone.isViolated || zone.isTampered || zone.isBypassed || zone.isStayBypassed) {
         toTelnetPrintSingleZone(z);
@@ -4094,7 +4100,7 @@ void toTelnetPrintZones(const char* filterArg) {
 
   if (strcmp(filterArg, "all") == 0) {
     toTelnetClientSendLog("=== ALL ZONES (1..64) ===");
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       toTelnetPrintSingleZone(z);
     }
     return;
@@ -4103,7 +4109,7 @@ void toTelnetPrintZones(const char* filterArg) {
   if (strcmp(filterArg, "active") == 0) {
     toTelnetClientSendLog("=== ACTIVE ZONES (Violated / Tampered / Bypassed / Stay Bypassed) ===");
     int shown = 0;
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       const ZoneStatus& zone = currentPanelStatus.zones[z];
       if (zone.isViolated || zone.isTampered || zone.isBypassed || zone.isStayBypassed) {
         toTelnetPrintSingleZone(z);
@@ -4117,7 +4123,7 @@ void toTelnetPrintZones(const char* filterArg) {
   }
 
   int targetZone = atoi(filterArg);
-  if (targetZone >= 1 && targetZone <= 64) {
+  if (targetZone >= 1 && targetZone <= MaxZones) {
     toTelnetPrintSingleZone(targetZone);
   } else {
     toTelnetClientSendLog("Error: Usage 'zones [all | active | <1..64>]'");
@@ -4130,7 +4136,7 @@ void toTelnetPrintSingleZone(int zoneNum) {
 
   char partList[24] = "";
   int pos = 0;
-  for (int p = 1; p <= 8; p++) {
+  for (int p = 1; p <= MaxPartitions; p++) {
     if (currentPanelStatus.partitions[p].allocatedZones[zoneNum]) {
       pos += snprintf(partList + pos, sizeof(partList) - pos, "%sP%d", (pos > 0) ? "," : "", p);
     }
@@ -4155,11 +4161,11 @@ void toTelnetPrintSingleZone(int zoneNum) {
 void toTelnetPrintPartitions() {
   toTelnetClientSendLog("=== PARTITION ALLOCATIONS ===");
   char line[240];
-  for (int p = 1; p <= 8; p++) {
+  for (int p = 1; p <= MaxPartitions; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
     char zonesStr[240] = "";
     int pos = 0;
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       if (part.allocatedZones[z] && pos < (int)sizeof(zonesStr) - 6) {
         pos += snprintf(zonesStr + pos, sizeof(zonesStr) - pos, "%s%d", (pos > 0) ? "," : "", z);
       }
@@ -4178,11 +4184,11 @@ void toTelnetPrintPartitions() {
 void toTelnetPrintProfiles() {
   toTelnetClientSendLog("=== STAY PROFILES (BYPASS MASKS) ===");
   char line[240];
-  for (int prof = 1; prof <= 4; prof++) {
+  for (int prof = 1; prof <= MaxStayProfiles; prof++) {
     const StayProfileZones& sp = currentPanelStatus.stayProfiles[prof];
     char zonesStr[240] = "";
     int pos = 0;
-    for (int z = 1; z <= 64; z++) {
+    for (int z = 1; z <= MaxZones; z++) {
       if (sp.bypassedZones[z] && pos < (int)sizeof(zonesStr) - 6) {
         pos += snprintf(zonesStr + pos, sizeof(zonesStr) - pos, "%s%d", (pos > 0) ? "," : "", z);
       }
