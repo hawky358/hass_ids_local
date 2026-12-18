@@ -76,7 +76,6 @@ namespace PanelRxProtocol { //From panel
     constexpr int StatusByteOffset      = 6;
     constexpr int ProfileTextOffset     = 7;
     constexpr int ProfileTextLen        = 8;
-    // constexpr int FrameSize          = 18; 
   }
   
 
@@ -87,7 +86,6 @@ namespace PanelRxProtocol { //From panel
     constexpr int ZoneMaskOffset = 6;    // Bytes 6..13: 8-byte (64-bit) LSB-first zone allocation bitmask (Zones 1..64)
     constexpr int ZoneMaskBytes  = 8;    // 8 bytes x 8 bits = 64 zones
     constexpr int PartitionCount = 8;    // Valid 1-indexed partitions (1..8)
-    // constexpr int FrameSize   = 17;   // S + R + SEQ + LEN(0x0A) + D + p + 8 mask bytes + VAL + CHK + 'd'
   }
 
 
@@ -98,7 +96,6 @@ namespace PanelRxProtocol { //From panel
     constexpr byte CommandCode     = 0x73; // 's'
     constexpr int ZoneMaskOffset   = 6;    // Start of the 8-byte (64-zone) bypass bitmask
     constexpr int ZoneMaskByteLen  = 8;    // 8 bytes x 8 bits = 64 zones
-    // constexpr int FrameSize     = 17;   // S + R + SEQ + LEN(0x0A) + D + s + 8 mask bytes + VAL + CHK + 'd'
   }
 
 
