@@ -385,7 +385,18 @@ namespace PanelTxProtocol {
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
     constexpr int PartitionOffset   = 12;   // Index for the partition target parameter byte
     constexpr int ModeByteOffset    = 13;   // Index for the armed state profile configuration byte
+
+    namespace ArmMode {
+      constexpr byte Disarm             = 0x00;
+      constexpr byte Away               = 0x01;
+      constexpr byte StayBase           = 0x02; // Lower nibble for Stay Arm (0x12..0x42)
+      constexpr int  ProfileShift       = 4;    // Upper nibble carries Stay Profile (1..4)
+      constexpr int  MinStayProfile     = 1;
+      constexpr int  MaxStayProfile     = 4;
+      constexpr int  DefaultStayProfile = 1;
+    }
   }
+
 
 
   namespace LogAckFrame {
@@ -407,10 +418,15 @@ namespace PanelTxProtocol {
     constexpr byte MsgType          = 0x57; // 'W' (Write Request)
     constexpr byte CommandType      = 0x41; // 'A'
     constexpr byte CommandCode      = 0x42; // 'B' (Bypass Allocation)
-    constexpr byte PayloadLength    = 0x0A; 
+    constexpr byte PayloadLength    = 0x0A; // Exactly 10 payload data bytes follow
     constexpr int PinStartOffset    = 6;    // Index where the 6-byte scrambled PIN block begins
     constexpr int ZoneOffset        = 12;   // Index for the zone target parameter byte
     constexpr int ActionOffset      = 13;   // Index for the bypass true/false execution flag
+
+    namespace BypassAction {
+      constexpr byte Unbypass = 0x00;
+      constexpr byte Bypass   = 0x01;
+    }
   }
 
 
@@ -420,10 +436,12 @@ namespace PanelTxProtocol {
     constexpr byte MsgType          = 0x57; // 'W' (Write Request)
     constexpr byte CommandType      = 0x41; // 'A'
     constexpr byte CommandCode      = 0x4F; // 'O' (Activate Output / PGM)
-    constexpr byte PayloadLength    = 0x0A; 
+    constexpr byte PayloadLength    = 0x0A;
     constexpr int PinStartOffset    = 6; 
     constexpr int OutputOffset      = 12; 
-    constexpr int ActionOffset      = 13;  
+    constexpr int ActionOffset      = 13;
+    constexpr int MinPgmOutputPort = 1;
+    constexpr int MaxPgmOutputPort = 16;
 
     // ACTION MODES
     
@@ -1447,6 +1465,8 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, bool stayArm, int stay
     return;
   }
 
+  namespace ArmMode  = PanelTxProtocol::ArmCommandFrame::ArmMode;
+
   toPanelQueueAuthChallenge();
 
   byte txBuffer[panelTXBufferSize];
@@ -1459,18 +1479,18 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, bool stayArm, int stay
 
   txBuffer[PanelTxProtocol::ArmCommandFrame::PartitionOffset] = partitionNum - 1;
 
-  byte modeByte = 0x00;
+  byte modeByte = ArmMode::Disarm;
 
   if (setArm) {
     if (!stayArm) {
-      modeByte = 0x01;
+      modeByte = ArmMode::Away;
     } else {
       int safeProfile = stayProfileNum;
-      if (safeProfile < 1 || safeProfile > 4) {
-        safeProfile = 1; // Fallback safeguard
+      if (safeProfile < ArmMode::MinStayProfile || safeProfile > ArmMode::MaxStayProfile) {
+        safeProfile = ArmMode::DefaultStayProfile; 
       }
 
-      modeByte = (safeProfile << 4) | 0x02;
+      modeByte = (safeProfile << ArmMode::ProfileShift) | ArmMode::StayBase;
     }
   }
 
@@ -1486,7 +1506,7 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, bool stayArm, int stay
 
 void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
   if (rawPin == NULL) return;
-
+  namespace BypassAction = PanelTxProtocol::BypassCommandFrame::BypassAction;
   toPanelQueueAuthChallenge();
 
   byte txBuffer[panelTXBufferSize];
@@ -1496,7 +1516,7 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
   txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = PanelTxProtocol::BypassCommandFrame::CommandType;
   txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = PanelTxProtocol::BypassCommandFrame::CommandCode;
   txBuffer[PanelTxProtocol::BypassCommandFrame::ZoneOffset] = zoneNum - 1;
-  txBuffer[PanelTxProtocol::BypassCommandFrame::ActionOffset] = setBypass ? 0x01 : 0x00;
+  txBuffer[PanelTxProtocol::BypassCommandFrame::ActionOffset] = setBypass ? BypassAction::Bypass : BypassAction::Unbypass;
   utilScramblePin(txBuffer, PanelTxProtocol::BypassCommandFrame::PinStartOffset, rawPin);
 
   utilSetPendingAction(zoneNum, setBypass);
@@ -1507,7 +1527,7 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
 
 void toPanelSendPgmOutputCommand(int pgmNum, byte actionCode, const char* rawPin) {
   if (rawPin == NULL) return;
-  if (pgmNum < 1 || pgmNum > 16) return;
+  if (pgmNum < PanelTxProtocol::PgmOutputCommandFrame::MinPgmOutputPort || pgmNum > PanelTxProtocol::PgmOutputCommandFrame::MaxPgmOutputPort) return;
 
   toPanelQueueAuthChallenge();
 
