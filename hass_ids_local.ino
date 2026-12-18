@@ -869,13 +869,6 @@ void panelEngineStateMachine(unsigned long now) {
 
       break;
       
-    case SystemState::AuthenticationRequired:
-      
-      break;
-
-    case SystemState::AuthenticationFailed:
-      break;
-
     default:
       break;
   }
@@ -1553,18 +1546,6 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
   lastFrameSentTimeMs = millis();
 }
 
-void toPanelSendRawFrame(const char* hex) {
-  byte buf[panelTXBufferSize];
-  int n = 0;
-  while (*hex && n < panelTXBufferSize) {
-    char* end;
-    long v = strtol(hex, &end, 16);
-    if (end == hex) break;              // not a number: stop
-    buf[n++] = (byte)v;
-    hex = end;
-  }
-  if (n > 0) toPanelSendData(buf, n);
-}
 
 // ============================================================================
 //  7. INBOUND FRAME DECODERS & PARSERS (PANEL -> ESP)
@@ -4242,6 +4223,19 @@ void utilCliFormatPanelTime(char* outBuf, size_t bufSize) {
   }
 
   snprintf(outBuf, bufSize, "%s %s", datePart, timePart);
+}
+
+void toPanelSendRawFrame(const char* hex) {
+  byte buf[panelTXBufferSize];
+  int n = 0;
+  while (*hex && n < panelTXBufferSize) {
+    char* end;
+    long v = strtol(hex, &end, 16);
+    if (end == hex) break;              // not a number: stop
+    buf[n++] = (byte)v;
+    hex = end;
+  }
+  if (n > 0) toPanelSendData(buf, n);
 }
 
 
