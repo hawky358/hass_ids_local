@@ -1983,6 +1983,7 @@ void fromPanelParseDiscoveryResponse(const byte* buffer, int length) {
     currentPanelStatus.panelModelCode[i] = (char)buffer[PanelRxProtocol::DiscoverInitFrame::ProfileTextOffset + i];
   }
   currentPanelStatus.panelModelCode[PanelRxProtocol::DiscoverInitFrame::ProfileTextLen] = '\0';
+  utilSanitizeJsonText(currentPanelStatus.panelModelCode);
 }
 
 
