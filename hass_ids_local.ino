@@ -137,7 +137,6 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType            = 0x72; // 'r' (Inbound Contact ID report frame)
     constexpr byte CommandType        = 0x44; // 'D'
     constexpr byte CommandCode        = 0x52; // 'R' (Reports)
-    constexpr byte PayloadLength      = 0x12; // 18 payload bytes ('D' + 'R' + 16 Contact ID nibbles)
     constexpr int  FrameSize       = 25;   // S + r + SEQ + 0x12 + D + R + 16 data + VAL + CHK + 'd'
 
     // Ademco Contact 
@@ -152,7 +151,6 @@ namespace PanelRxProtocol { //From panel
     constexpr int  PartitionLen       = 2;
     constexpr int  UserOrZoneOffset   = 18;   // 3 digits: Bytes 18..20 (e.g. 0A 0A 02 -> User 002 / Zone)
     constexpr int  UserOrZoneLen      = 3;
-    constexpr int  CidChecksumOffset  = 21;   // 1 digit:  Byte 21 (Contact ID checksum digit)
   }
 
   namespace DiscoverDateFrame {
