@@ -677,7 +677,7 @@ char hass_friendly_name[64];
 //  Time & NTP Synchronization
 // ----------------------------------------------------------------------------
 
-constexpr unsigned long maxClockDriftSeconds = 60;
+constexpr long maxClockDriftSeconds = 60;
 constexpr unsigned long initialPanelClockCheckIntervalMs   = 60 * 1000;
 constexpr unsigned long postSyncPanelClockCheckIntervalMs = 10 * 60 * 1000;
 unsigned long panelClockCheckIntervalMs = initialPanelClockCheckIntervalMs;
