@@ -497,6 +497,14 @@ struct PartitionStatus {
   bool isAlarming;
   bool isArmed;
   bool isStayArmed;
+  bool hasZones() const {
+    for (int z = 1; z <= MaxZones; z++) {
+      if (allocatedZones[z]) {
+        return true;
+      }
+    }
+    return false;
+  }
 };
 
 
@@ -2899,13 +2907,7 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
   for (int p = 1; p <= MaxPartitions; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
 
-    bool hasZones = false;
-    for (int z = 1; z <= MaxZones; z++) {
-      if (part.allocatedZones[z]) {
-        hasZones = true;
-        break;
-      }
-    }
+    bool hasZones = part.hasZones();
     if (!hasZones && !part.isArmed && !part.isStayArmed && !part.isAlarming) {
       continue;
     }
@@ -2993,13 +2995,7 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
   bool firstPart = true;
   for (int p = 1; p <= MaxPartitions; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
-    bool hasZones = false;
-    for (int z = 1; z <= MaxZones; z++) {
-      if (part.allocatedZones[z]) {
-        hasZones = true;
-        break;
-      }
-    }
+    bool hasZones = part.hasZones();
     if (!hasZones) continue;
 
     if ((size_t)pos < bufSize) {
@@ -3416,13 +3412,7 @@ void mqttProcessHassDiscovery() {
     int p = mqttHassDiscoveryStep + 1;
     const PartitionStatus& part = currentPanelStatus.partitions[p];
 
-    bool hasZones = false;
-    for (int z = 1; z <= MaxZones; z++) {
-      if (part.allocatedZones[z]) {
-        hasZones = true;
-        break;
-      }
-    }
+    bool hasZones = part.hasZones();
 
     snprintf(objId, sizeof(objId), "p%d", p);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "alarm_control_panel", objId);
