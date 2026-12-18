@@ -21,7 +21,7 @@ constexpr char     mqtt_user[]   = "<YOUR_MQTT_USERNAME>";
 constexpr char     mqtt_password[] = "<YOUR_MQTT_PASSWORD>";
 
 // --- Home Assistant Naming ---
-// Unique backend node ID suffix (defaults to "alarm"). Change only if running multiple panels on one HA instance.
+// Unique backend node ID suffix (defaults to "alarm").
 constexpr char hass_node_id_suffix[]       = "alarm";
 // Friendly device name suffix shown in Home Assistant (e.g., "home" -> "ids_local_home").
 constexpr char hass_friendly_name_suffix[] = "home";
