@@ -634,7 +634,7 @@ constexpr int panelRXBufferSize = 64;
 constexpr int panelTXBufferSize = 64;
 
 constexpr unsigned long frameTimeoutMs = 5;
-constexpr unsigned long lockTimeoutMs = 300;
+constexpr unsigned long lockTimeoutMs = 350;
 constexpr unsigned long busIdleTimeoutMs = 50;
 constexpr unsigned long authTimeoutMs = 250;
 constexpr unsigned long discoveryIntervalMs = 2000;
