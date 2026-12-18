@@ -8,7 +8,7 @@
 
 
 
-#define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
+// #define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
