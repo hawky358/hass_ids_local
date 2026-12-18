@@ -8,7 +8,7 @@
 
 
 
-//#define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
+// #define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
@@ -4051,7 +4051,7 @@ void toTelnetPrintStatus() {
   toTelnetClientSendLog(line);
 
   toTelnetClientSendLog("--- Partitions ---");
-  for (int p = 1; p <= MaxPartitions p++) {
+  for (int p = 1; p <= MaxPartitions; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
     char armState[24] = "DISARMED";
     if (part.isArmed) {
