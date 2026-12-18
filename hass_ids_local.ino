@@ -3070,7 +3070,7 @@ void mqttBuildLogEventJson(const PanelLogEvent& ev, char* outBuf, size_t bufSize
   if (outBuf == NULL || bufSize == 0) return;
 
   snprintf(outBuf, bufSize,
-           "{\"source\":\"DL\",\"timestamp\":\"%04d-%02d-%02d %02d:%02d:%02d\",\"eventcode\":%u,\"partition\":%d,\"stayprofile\":%d,\"zonenumber\":%d,\"msg\":\"%s\"}",
+           "{\"source\":\"alarmlog\",\"timestamp\":\"%04d-%02d-%02d %02d:%02d:%02d\",\"eventcode\":%u,\"partition\":%d,\"stayprofile\":%d,\"zonenumber\":%d,\"msg\":\"%s\"}",
            2000 + ev.timestamp.year,
            ev.timestamp.month,
            ev.timestamp.day,
@@ -3085,11 +3085,13 @@ void mqttBuildLogEventJson(const PanelLogEvent& ev, char* outBuf, size_t bufSize
 }
 
 
+
+
 void mqttBuildReportEventJson(const PanelContactIdReport& rep, char* outBuf, size_t bufSize) {
   if (outBuf == NULL || bufSize == 0) return;
 
   snprintf(outBuf, bufSize,
-           "{\"source\":\"DR\",\"account\":\"%s\",\"eventstate\":%d,\"eventcode\":%d,\"partition\":%d,\"target\":%d,\"msg\":\"%s\"}",
+           "{\"source\":\"alarmreport\",\"account\":\"%s\",\"eventstate\":%d,\"eventcode\":%d,\"partition\":%d,\"target\":%d,\"msg\":\"%s\"}",
            rep.account,
            rep.eventState,
            rep.eventCode,
@@ -3104,7 +3106,7 @@ void mqttBuildActionErrorJson(const PanelPendingAction& act, char* outBuf, size_
 
   const char* actionLabel = (act.action[0] != '\0') ? act.action : "Panel action";
   snprintf(outBuf, bufSize,
-           "{\"source\":\"ERR\",\"eventcode\":7,\"action\":\"%s\",\"msg\":\"%s: %s\"}",
+           "{\"source\":\"actionerror\",\"eventcode\":7,\"action\":\"%s\",\"msg\":\"%s: %s\"}",
            actionLabel,
            actionLabel,
            act.error);
@@ -3282,7 +3284,7 @@ void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
 
   snprintf(outBuf, bufSize,
            "{\"name\":\"Last Event\",\"uniq_id\":\"%s\","
-           "\"stat_t\":\"%s\","
+           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.msg }}\","
            "\"json_attr_t\":\"%s\","
            "\"icon\":\"mdi:bell-ring-outline\",\"avty_t\":\"%s\",%s}",
            uniqId,
@@ -3290,6 +3292,7 @@ void mqttBuildHassLastEventConfig(char* outBuf, size_t bufSize) {
            topic_alarm_event,
            topic_alarm_avail, devJson);
 }
+
 
 
 void mqttBuildHassArmAwayButtonConfig(int partNum, char* outBuf, size_t bufSize) {
