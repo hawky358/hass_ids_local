@@ -1794,14 +1794,12 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
         break;
       }
 
+      pendingCidReport = cidReport;
+      char logLine[128];
+      snprintf(logLine, sizeof(logLine), "fromPANEL: [DR CID Acct:%s] %s",
+                cidReport.account, cidReport.summary);
+      toTelnetClientSendLog(logLine);
 
-      if (fromPanelParseDiscoverReport(buffer, length, cidReport)) {
-        pendingCidReport = cidReport;
-        char logLine[128];
-        snprintf(logLine, sizeof(logLine), "fromPANEL: [DR CID Acct:%s] %s",
-                 cidReport.account, cidReport.summary);
-        toTelnetClientSendLog(logLine);
-      }
 
       currentSystemState = SystemState::AcknowledgeReport;
       break;
