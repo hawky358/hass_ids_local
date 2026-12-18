@@ -2187,7 +2187,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
   
   switch (outEvent.eventCode) {
     case EventCode::PartitionAwayArmed: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
 
@@ -2201,8 +2201,8 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
     case EventCode::PartitionStayArmed: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
-      int profNum = ((outEvent.eventTarget >> 4) & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
+      int profNum = utilDecodeHighNibble1Based(outEvent.eventTarget);
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = profNum;
 
@@ -2230,7 +2230,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
     case EventCode::PartitionAwayDisarmed: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
 
@@ -2246,14 +2246,14 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
     case EventCode::PartitionAlarmCanceled: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       outEvent.partitionNumber = partNum;
       snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Alarm Canceled", partNum);
       break;
     }
 
     case EventCode::PartitionAlarmTriggered: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
       outEvent.zoneNumber      = zoneNum;
@@ -2265,7 +2265,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
     case EventCode::PartitionAlarmRestored: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
       outEvent.zoneNumber      = zoneNum;
@@ -2278,7 +2278,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
 
 
     case EventCode::ZoneBypassedOnArm: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       int zoneNum = outEvent.eventState + 1;
       outEvent.partitionNumber = partNum;
       outEvent.zoneNumber      = zoneNum;
@@ -2302,7 +2302,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
     case EventCode::PartitionStayDisarmed: {
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       outEvent.partitionNumber   = partNum;
       outEvent.stayProfileNumber = 0;
 
@@ -2331,7 +2331,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
 
 
     case EventCode::PartitionExitDelay: { 
-      int partNum = (outEvent.eventTarget & 0x0F) + 1;
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
       outEvent.partitionNumber = partNum;
       snprintf(outEvent.summary, sizeof(outEvent.summary),
                "Partition %d Exit Delay Started", partNum);
@@ -3778,6 +3778,15 @@ void utilSanitizeJsonText(char* text) {
     }
   }
 }
+
+static inline int utilDecodeLowNibble1Based(byte value) {
+  return (value & 0x0F) + 1;
+}
+
+static inline int utilDecodeHighNibble1Based(byte value) {
+  return ((value >> 4) & 0x0F) + 1;
+}
+
 
 
 
