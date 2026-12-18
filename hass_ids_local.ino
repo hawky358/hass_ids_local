@@ -207,7 +207,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType                  = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType              = 0x41; // 'A' (Acknowledgment Category)
     constexpr byte CommandCodeAuthSuccess   = 0x01; // Security token accepted pass
-    constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success / ????General success???)'
+    constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success / ????This could be a General success, need to check if relevant???)'
   }
 
   namespace ActionRejectedFrame {
@@ -361,7 +361,6 @@ namespace PanelTxProtocol {
     constexpr byte CommandCode   = 0x53; // 'S'
     constexpr byte PayloadLength = 0x08; // 2 token bytes + 6 key bytes = 8 payload bytes
     constexpr int KeyStartOffset = 6;    // Index where the 6-byte cryptographic key payload begins
-    constexpr int KeyLen         = 6;    // Fixed character count of the hardware signature key
   }
 
 
@@ -602,7 +601,7 @@ enum class HeartbeatStep {
 constexpr int panelRXBufferSize = 64;
 constexpr int panelTXBufferSize = 64;
 
-constexpr unsigned long frameTimeoutMs = 5; // 5ms silence marks the end of a transmission
+constexpr unsigned long frameTimeoutMs = 5;
 constexpr unsigned long lockTimeoutMs = 300;
 constexpr unsigned long busIdleTimeoutMs = 50;
 constexpr unsigned long authTimeoutMs = 250;
