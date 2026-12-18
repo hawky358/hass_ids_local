@@ -1,7 +1,6 @@
 #pragma once
 #if defined(ESP8266)
   #include <ESP8266WiFi.h>
-  #include <ESP8266mDNS.h>
   #include <SoftwareSerial.h>
 
   SoftwareSerial panelSoftSerial;
@@ -22,9 +21,6 @@
 
 #elif defined(ESP32)
   #include <WiFi.h>
-  #include <ESPmDNS.h>
-
-
 
   Stream& panelBusSerial = Serial1;
 
