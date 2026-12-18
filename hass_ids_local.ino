@@ -8,7 +8,7 @@
 
 
 
-// #define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
+#define DEBUG_MODE // Comment out to strip Telnet server & debug logging in production
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize = -1);
 
@@ -213,7 +213,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte MsgType                  = 0x48; // 'H' (Handshake Status)
     constexpr byte CommandType              = 0x41; // 'A' (Acknowledgment Category)
     constexpr byte CommandCodeAuthSuccess   = 0x01; // Security token accepted pass
-    constexpr byte CommandCodeLogAckSuccess = 0x02; // Log record cleared success / ????This could be a General success, need to check if relevant???)'
+    constexpr byte CommandCodeActionSuccess = 0x02; // Log record cleared success / ????This could be a General success, need to check if relevant???)'
   }
 
   namespace ActionRejectedFrame {
@@ -600,7 +600,7 @@ enum class PanelResponseType {
   AlertEvent,                 // 44 4C ('D''L') with zone flags
   ZoneStatus,                 // 53 55 ('S''U') response (Zone Update)
   AuthSuccess,                // 41 01 ('A', 0x01) response
-  LogCleared,                 // 57 44 4C ('W''D''L') response
+  ActionSuccess,                 // 57 44 4C ('W''D''L') response
   UnknownRejection,
   Invalid,
   UnknownResponse,
@@ -1817,7 +1817,8 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
     }
 
 
-    case PanelResponseType::LogCleared:{
+    case PanelResponseType::ActionSuccess:{
+      utilClearPendingAction();
       currentSystemState = SystemState::Heartbeat;
       break;
     }
@@ -1959,9 +1960,9 @@ PanelResponseType fromPanelDecodeResponse(const byte* incomingBuffer, int incomi
       // toTelnetClientSendLog("PARSER: Security token accepted (0x01)!");
       return PanelResponseType::AuthSuccess; 
     } 
-    if (commandCode == PanelRxProtocol::HandshakeStatusFrame::CommandCodeLogAckSuccess) {
+    if (commandCode == PanelRxProtocol::HandshakeStatusFrame::CommandCodeActionSuccess) {
       // toTelnetClientSendLog("PARSER: Log record cleared successfully (0x02)!");
-      return PanelResponseType::LogCleared;
+      return PanelResponseType::ActionSuccess;
     } 
      
     toTelnetClientSendLog("PARSER: Warning - Unhandled status parameter code received.");
@@ -3691,6 +3692,11 @@ void utilSetPendingAction(int partitionNum, bool setArm, bool stayArm, int stayP
     snprintf(pendingAction.action, sizeof(pendingAction.action),
              "Away Arm Partition %d", partitionNum);
   }
+}
+
+
+void utilClearPendingAction() {
+  memset(&pendingAction, 0, sizeof(pendingAction));
 }
 
 
