@@ -1542,7 +1542,7 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
 void toPanelSendPgmOutputCommand(int pgmNum, byte actionCode, const char* rawPin) {
   if (rawPin == NULL) return;
   if (pgmNum < PanelTxProtocol::PgmOutputCommandFrame::MinPgmOutputPort || pgmNum > PanelTxProtocol::PgmOutputCommandFrame::MaxPgmOutputPort) return;
-
+  if (!currentPanelStatus.pgms[pgmNum].configured) return;
   toPanelQueueAuthChallenge();
 
   byte txBuffer[panelTXBufferSize];
