@@ -799,6 +799,9 @@ void initMqttService() {
 
 
 void initPgmOutputConfigs() {
+  if (userPgmOutputs[0] == '\0') {
+    return;
+  }
   for (int i = 1; i <= MaxPgms; i++) {
     currentPanelStatus.pgms[i].configured = false;
     currentPanelStatus.pgms[i].isPulse    = true;
@@ -806,20 +809,22 @@ void initPgmOutputConfigs() {
     currentPanelStatus.pgms[i].name[0]    = '\0';
   }
 
-  if (userPgmOutputs[0] == '\0') return;
-
   char scratch[512];
   strlcpy(scratch, userPgmOutputs, sizeof(scratch));
 
   char* entry = strtok(scratch, ",");
   while (entry != NULL) {
-    while (*entry == ' ' || *entry == '\t') entry++;
+    while (*entry == ' ' || *entry == '\t') {
+      entry++;
+    }
     char* colon1 = strchr(entry, ':');
     if (colon1 != NULL) {
       *colon1 = '\0';
       int num = atoi(entry);
       char* name = colon1 + 1;
-      while (*name == ' ' || *name == '\t') name++;
+      while (*name == ' ' || *name == '\t') {
+        name++;
+      }
 
       // Check for optional second colon (":latch" or ":pulse")
       bool isPulseMode = true;
@@ -827,7 +832,9 @@ void initPgmOutputConfigs() {
       if (colon2 != NULL) {
         *colon2 = '\0';
         char* modeStr = colon2 + 1;
-        while (*modeStr == ' ' || *modeStr == '\t') modeStr++;
+        while (*modeStr == ' ' || *modeStr == '\t') {
+          modeStr++;
+        }
         size_t mLen = strlen(modeStr);
         while (mLen > 0 && (modeStr[mLen - 1] == ' ' || modeStr[mLen - 1] == '\t')) {
           modeStr[--mLen] = '\0';
@@ -865,7 +872,9 @@ void panelEngineStateMachine(unsigned long now) {
       break;
 
     case SystemState::InitialAuth:
-      if (waitingForPanelResponse) return;
+      if (waitingForPanelResponse) {
+        return;
+      }
       toPanelQueueAuthChallenge();
       break;
 
@@ -935,14 +944,20 @@ void panelEngineStateWatchdog(unsigned long now) {
 void panelEnginePanelLinkWatchdog(unsigned long now) {
   static unsigned long lastPanelWatchdogCheckMs = 0;
 
-  if (now - lastPanelWatchdogCheckMs < panelLinkWatchdogCheckIntervalMs) return;
+  if (now - lastPanelWatchdogCheckMs < panelLinkWatchdogCheckIntervalMs) {
+    return;
+  }
+
   lastPanelWatchdogCheckMs = now;
 
-  // Wait until at least one byte has been received from the panel after boot
-  if (lastByteReceivedTimeMs == 0) return;
+  if (lastByteReceivedTimeMs == 0) {
+    return;
+  }
 
   bool up = (now - lastByteReceivedTimeMs < panelLinkTimeoutMs);
-  if (up == currentPanelStatus.panelLinkUp) return;
+  if (up == currentPanelStatus.panelLinkUp) {
+    return;
+  }
 
   currentPanelStatus.panelLinkUp = up;
   mqttQuickStatusDirty = true;
@@ -976,11 +991,15 @@ void panelEngineHandlePartitionSync() {
   if (directoryPageSyncComplete) {
     currentSystemState = SystemState::SyncSettings; 
     syncBlockPageIndex = 0x00;
-    if (telnetQuietMode) return;
+    if (telnetQuietMode) {
+      return;
+    }
     toTelnetClientSendLog("BOOT ENGINE: Directory Profile Sync Complete (Pages 0-7 loaded). Moving to SystemState::SyncSettings.");
     return;
   }
-  if (waitingForPanelResponse) return;
+  if (waitingForPanelResponse) {
+    return;
+  }
   toPanelRequestDirectoryPage();
 }
 
@@ -992,7 +1011,9 @@ void panelEngineHandleStayProfileSync() {
     toTelnetClientSendLog("BOOT ENGINE: Stay Profile Sync Complete (Pages 0-3 processed). Moving to SystemState::SyncZones.");
     return;
   }
-  if (waitingForPanelResponse) return;
+  if (waitingForPanelResponse) {
+    return;
+  }
   toPanelRequestSettingsPage();
 }
 
@@ -1001,11 +1022,15 @@ void panelEngineHandleZoneSync() {
   if (zonePageSyncComplete) {
     currentSystemState = SystemState::Heartbeat; 
     syncBlockPageIndex = 0x00;
-    if (telnetQuietMode) return;
+    if (telnetQuietMode) {
+      return;
+    }
     toTelnetClientSendLog("BOOT ENGINE: Zone Text Sync Complete (Pages 00-3F processed). Moving to SystemState::Heartbeat!");
     return;
   }
-  if (waitingForPanelResponse) return;
+  if (waitingForPanelResponse) {
+    return;
+  }
 
   if (zoneSyncNeedsAuthNext) {
     toPanelQueueAuthChallenge();
@@ -1020,12 +1045,16 @@ void panelEngineHandleZoneSync() {
 
 
 void panelEngineHandleHeartbeat(unsigned long now) {
-  if (waitingForPanelResponse) return;
+  if (waitingForPanelResponse) {
+    return;
+  }
   if (resyncRequested) {
     panelEngineDoFullResync();
     return;
   }
-  if (now - lastHeartbeatTimeMs < heartbeatIntervalMs) return;
+  if (now - lastHeartbeatTimeMs < heartbeatIntervalMs) {
+    return;
+  }
 
   lastHeartbeatTimeMs = now;
   HeartbeatStep currentStep = nextHeartbeatStep;
@@ -1065,7 +1094,6 @@ void panelEngineManageTimeSync(unsigned long now) {
   if (!espClockHasFirstSync) {
     return;
   }
-
   if (waitingForPanelResponse) {
     return;
   }
@@ -1106,7 +1134,9 @@ void panelEngineMessageHandler(unsigned long now) {
   if (pendingLogEvent.summary[0] != '\0') {
     mqttBuildLogEventJson(pendingLogEvent, mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
+    if (mqttReady) {
+      mqttClient.publish(topic_alarm_event, mqttJsonBuf);
+    }
     memset(&pendingLogEvent, 0, sizeof(PanelLogEvent));
   }
 
@@ -1114,7 +1144,9 @@ void panelEngineMessageHandler(unsigned long now) {
   if (pendingCidReport.summary[0] != '\0') {
     mqttBuildReportEventJson(pendingCidReport, mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
+    if (mqttReady) {
+      mqttClient.publish(topic_alarm_event, mqttJsonBuf);
+    }
     memset(&pendingCidReport, 0, sizeof(PanelContactIdReport));
   }
 
@@ -1122,7 +1154,9 @@ void panelEngineMessageHandler(unsigned long now) {
   if (pendingAction.error[0] != '\0') {
     mqttBuildActionErrorJson(pendingAction, mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_event, mqttJsonBuf);
+    if (mqttReady) {
+      mqttClient.publish(topic_alarm_event, mqttJsonBuf);
+    }
     memset(&pendingAction, 0, sizeof(PanelPendingAction));
   }
 
@@ -1130,7 +1164,9 @@ void panelEngineMessageHandler(unsigned long now) {
   if (mqttQuickStatusDirty || (now - mqttLastQuickStatusPublishMs >= mqttQuickStatusSendIntervalMs)) {
     mqttBuildQuickStatusJson(mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_status, mqttJsonBuf, true);
+    if (mqttReady) {
+      mqttClient.publish(topic_alarm_status, mqttJsonBuf, true);
+    }
     mqttQuickStatusDirty = false;
     mqttLastQuickStatusPublishMs = now;
   }
@@ -1139,7 +1175,9 @@ void panelEngineMessageHandler(unsigned long now) {
   if (mqttDetailStatusDirty) {
     mqttBuildDetailsJson(mqttJsonBuf, sizeof(mqttJsonBuf));
     toTelnetClientSendLog(mqttJsonBuf);
-    if (mqttReady) mqttClient.publish(topic_alarm_details, mqttJsonBuf, true);
+    if (mqttReady) {
+      mqttClient.publish(topic_alarm_details, mqttJsonBuf, true);
+    }
     mqttDetailStatusDirty = false;
   }
 
@@ -1184,10 +1222,10 @@ void panelEngineCheckInboundTraffic(unsigned long now) {
 }
 
 
-
-
 void panelEngineMaintainInterlock(unsigned long now) {
-  if (!waitingForPanelResponse) return;
+  if (!waitingForPanelResponse) {
+    return;
+  }
 
   unsigned long timeout = (currentSystemState == SystemState::BootDiscovery) 
                           ? discoveryIntervalMs 
@@ -1205,7 +1243,9 @@ void panelEngineWaitForBusIdle() {
   while (millis() - start <= busIdleTimeoutMs) {
     yield();
     panelEngineCheckInboundTraffic(millis());
-    if (!waitingForPanelResponse) return;   
+    if (!waitingForPanelResponse) {
+      return;
+    }   
   }
   waitingForPanelResponse = false;   
 }
@@ -1441,7 +1481,9 @@ void toPanelSendAuthChallenge() {
 
 
 void toPanelSendLogAck() {
-  if (waitingForPanelResponse) return;
+  if (waitingForPanelResponse) {
+    return;
+  }
 
   byte txBuffer[panelTXBufferSize]; 
 
@@ -1458,7 +1500,9 @@ void toPanelSendLogAck() {
 
 
 void toPanelSendReportAck() {
-  if (waitingForPanelResponse) return;
+  if (waitingForPanelResponse) {
+    return;
+  }
   byte txBuffer[panelTXBufferSize]; 
 
   txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker; 
@@ -1519,7 +1563,9 @@ void toPanelSendArmCommand(int partitionNum, bool setArm, bool stayArm, int stay
 
 
 void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
-  if (rawPin == NULL) return;
+  if (rawPin == NULL) {
+    return;
+  }
   namespace BypassAction = PanelTxProtocol::BypassCommandFrame::BypassAction;
   toPanelQueueAuthChallenge();
 
@@ -1540,9 +1586,16 @@ void toPanelSendBypassCommand(int zoneNum, bool setBypass, const char* rawPin) {
 
 
 void toPanelSendPgmOutputCommand(int pgmNum, byte actionCode, const char* rawPin) {
-  if (rawPin == NULL) return;
-  if (pgmNum < PanelTxProtocol::PgmOutputCommandFrame::MinPgmOutputPort || pgmNum > PanelTxProtocol::PgmOutputCommandFrame::MaxPgmOutputPort) return;
-  if (!currentPanelStatus.pgms[pgmNum].configured) return;
+  if (rawPin == NULL) {
+    return;
+  }
+  if (pgmNum < PanelTxProtocol::PgmOutputCommandFrame::MinPgmOutputPort || pgmNum > PanelTxProtocol::PgmOutputCommandFrame::MaxPgmOutputPort) {
+    return;
+  }
+  if (!currentPanelStatus.pgms[pgmNum].configured) {
+    return;
+  }
+
   toPanelQueueAuthChallenge();
 
   byte txBuffer[panelTXBufferSize];
@@ -1563,12 +1616,18 @@ void toPanelSendPgmOutputCommand(int pgmNum, byte actionCode, const char* rawPin
 
 void toPanelSendData(byte* txBuffer, int finalFrameSize) {
 
-  if (txBuffer == NULL) return;
+  if (txBuffer == NULL) {
+    return;
+  }
   if (finalFrameSize < 0) {
     finalFrameSize = utilCalculateFrameSize(txBuffer);
   }
-  if (finalFrameSize <= 0) return;
-  if (finalFrameSize > panelTXBufferSize) return;
+  if (finalFrameSize <= 0) {
+    return;
+  }
+  if (finalFrameSize > panelTXBufferSize) {
+    return;
+  }
 
   panelEngineWaitForBusIdle();
 
@@ -1716,7 +1775,6 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       fromPanelParseDateResponse(buffer, length, currentPanelStatus.panelClock);
       break;
     }
-
 
       
     case PanelResponseType::ReportsEmpty:{
@@ -2451,8 +2509,6 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
     }
 
 
-
-
     case EventCode::AlarmCanceledByUser: { 
       snprintf(outReport.summary, sizeof(outReport.summary),
                "Partition %d Alarm Canceled by User %d",
@@ -2574,14 +2630,18 @@ void fromPanelParseActionRejected() {
 
 
 void utilFinaliseFrame(byte* frame) {
-  if (frame == NULL) return;
+  if (frame == NULL) {
+    return;
+  }
   panelEngineAdvanceSequence();
   frame[PanelTxProtocol::Common::SequenceNumberOffset] = (byte)(globalESPSequence & 0x0F);
   utilApplyChecksums(frame);
 }
 
 static byte utilFold(unsigned long x) {
-  while (x > 0xFF) x = (x & 0xFF) + (x >> 8);
+  while (x > 0xFF) {
+    x = (x & 0xFF) + (x >> 8);
+  }
   return (byte)x;
 }
 
@@ -2600,7 +2660,9 @@ void utilCalcChecksums(const byte* frame, int total, byte& val, byte& chk) {
 
 void utilApplyChecksums(byte* frame) {
   int total = utilCalculateFrameSize(frame);
-  if (total < PanelTxProtocol::Common::MinFrameLength || total > panelTXBufferSize) return;
+  if (total < PanelTxProtocol::Common::MinFrameLength || total > panelTXBufferSize) {
+    return;
+  }
 
   byte val = 0, chk = 0;
   utilCalcChecksums(frame, total, val, chk);
@@ -2613,7 +2675,9 @@ void utilApplyChecksums(byte* frame) {
 
 int utilCalculateFrameSize(const byte* frame) {
   constexpr int FrameOverheadBytes = 7;
-  if (frame == NULL || frame[PanelTxProtocol::Common::SofMarkerOffset] != PanelTxProtocol::Common::SofMarker) return 0;
+  if (frame == NULL || frame[PanelTxProtocol::Common::SofMarkerOffset] != PanelTxProtocol::Common::SofMarker) {
+    return 0;
+  }
   byte embeddedLength = frame[PanelTxProtocol::Common::PayloadLengthOffset];
   int totalFrameSize = embeddedLength + FrameOverheadBytes;
 
@@ -2678,27 +2742,32 @@ bool systemProcessCommand(const char* rawCommand) {
     return true;
   }
 
-
-
   if (strcmp(cmd, "refresh") == 0) {
     mqttDetailStatusDirty = true;
     return true;
   }
 
-
   if (strcmp(cmd, "arm") == 0) {
-    if (argc < 2) return false;
+    if (argc < 2) {
+      return false;
+    }
     int partNum = atoi(argv[1]);
-    if (partNum < 1 || partNum > MaxPartitions) return false;
+    if (partNum < 1 || partNum > MaxPartitions) {
+      return false;
+    }
     const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
     toPanelSendArmCommand(partNum, true, false, 1, pinToUse);
     return true;
   }
 
   if (strcmp(cmd, "stay") == 0) {
-    if (argc < 2) return false;
+    if (argc < 2) {
+      return false;
+    }
     int partNum = atoi(argv[1]);
-    if (partNum < 1 || partNum > MaxPartitions) return false;
+    if (partNum < 1 || partNum > MaxPartitions) {
+      return false;
+    }
 
     int profileNum = 1;
     const char* pinToUse = armPin;
@@ -2707,7 +2776,9 @@ bool systemProcessCommand(const char* rawCommand) {
       int parsedProf = atoi(argv[2]);
       if (parsedProf >= 1 && parsedProf <= MaxStayProfiles && strlen(argv[2]) == 1) {
         profileNum = parsedProf;
-        if (argc >= 4) pinToUse = argv[3];
+        if (argc >= 4) {
+          pinToUse = argv[3];
+        }
       } else {
         pinToUse = argv[2];
       }
@@ -2718,18 +2789,26 @@ bool systemProcessCommand(const char* rawCommand) {
   }
 
   if (strcmp(cmd, "disarm") == 0) {
-    if (argc < 2) return false;
+    if (argc < 2) {
+      return false;
+    }
     int partNum = atoi(argv[1]);
-    if (partNum < 1 || partNum > MaxPartitions) return false;
+    if (partNum < 1 || partNum > MaxPartitions) {
+      return false;
+    }
     const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
     toPanelSendArmCommand(partNum, false, false, 1, pinToUse);
     return true;
   }
 
   if (strcmp(cmd, "bypass") == 0 || strcmp(cmd, "unbypass") == 0) {
-    if (argc < 2) return false;
+    if (argc < 2) {
+      return false;
+    }
     int zoneNum = atoi(argv[1]);
-    if (zoneNum < 1 || zoneNum > MaxZones) return false;
+    if (zoneNum < 1 || zoneNum > MaxZones) {
+      return false;
+    }
     const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
     bool setBypass = (strcmp(cmd, "bypass") == 0);
     toPanelSendBypassCommand(zoneNum, setBypass, pinToUse);
@@ -2758,9 +2837,13 @@ bool systemProcessCommand(const char* rawCommand) {
 
 
   if (strcmp(cmd, "pgm") == 0) {
-    if (argc < 3) return false;
+    if (argc < 3) {
+      return false;
+    }
     int pgmNum = atoi(argv[1]);
-    if (pgmNum < 1 || pgmNum > MaxPgms) return false;
+    if (pgmNum < 1 || pgmNum > MaxPgms) {
+      return false;
+    }
 
     PgmOutputStatus& pgm = currentPanelStatus.pgms[pgmNum];
 
@@ -2901,7 +2984,9 @@ void mqttOnMessageReceived(char* topic, byte* payload, unsigned int length) {
 
 
 void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
 
   int pos = 0;
   pos += snprintf(outBuf + pos, bufSize - pos,
@@ -2924,9 +3009,13 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
     }
 
     const char* stateStr = "disarmed";
-    if (part.isAlarming) stateStr = "triggered";
-    else if (part.isStayArmed) stateStr = "armed_stay";
-    else if (part.isArmed) stateStr = "armed_away";
+    if (part.isAlarming) {
+      stateStr = "triggered";
+    } else if (part.isStayArmed) {
+      stateStr = "armed_stay";
+    } else if (part.isArmed) {
+      stateStr = "armed_away";
+    }
 
     if ((size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos,
@@ -2944,20 +3033,30 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
   }
 
   pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "violated", 0);
-  if ((size_t)pos < bufSize) pos += snprintf(outBuf + pos, bufSize - pos, ",");
-  pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "bypassed", 1);
-  if ((size_t)pos < bufSize) pos += snprintf(outBuf + pos, bufSize - pos, ",");
-  pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "stay_bypassed", 2);
-  if ((size_t)pos < bufSize) pos += snprintf(outBuf + pos, bufSize - pos, ",");
-  pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "tamper", 3);
+  if ((size_t)pos < bufSize) {
+    pos += snprintf(outBuf + pos, bufSize - pos, ",");
+  }
 
+  pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "bypassed", 1);
+  if ((size_t)pos < bufSize) {
+    pos += snprintf(outBuf + pos, bufSize - pos, ",");
+  }
+
+  pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "stay_bypassed", 2);
+  if ((size_t)pos < bufSize) {
+    pos += snprintf(outBuf + pos, bufSize - pos, ",");
+  }
+
+  pos = utilAppendZoneFlagArray(outBuf, bufSize, pos, "tamper", 3);
   if ((size_t)pos < bufSize) {
     pos += snprintf(outBuf + pos, bufSize - pos, "},\"pgms\":[");
   }
 
   bool firstPgm = true;
   for (int i = 1; i <= MaxPgms; i++) {
-    if (!currentPanelStatus.pgms[i].configured) continue;
+    if (!currentPanelStatus.pgms[i].configured) {
+      continue;
+    }
     if ((size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos,
                       "%s{\"id\":%d,\"state\":\"%s\"}",
@@ -2977,7 +3076,9 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
 
 
 void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
 
   int pos = 0;
   pos += snprintf(outBuf + pos, bufSize - pos, "{\"zones\":[");
@@ -3007,7 +3108,9 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
   for (int p = 1; p <= MaxPartitions; p++) {
     const PartitionStatus& part = currentPanelStatus.partitions[p];
     bool hasZones = part.hasZones();
-    if (!hasZones) continue;
+    if (!hasZones) {
+      continue;
+    }
 
     if ((size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos,
@@ -3069,7 +3172,9 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
 
 
 void mqttBuildLogEventJson(const PanelLogEvent& ev, char* outBuf, size_t bufSize) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
 
   snprintf(outBuf, bufSize,
            "{\"source\":\"alarmlog\",\"timestamp\":\"%04d-%02d-%02d %02d:%02d:%02d\",\"eventcode\":%u,\"partition\":%d,\"stayprofile\":%d,\"zonenumber\":%d,\"msg\":\"%s\"}",
@@ -3090,7 +3195,9 @@ void mqttBuildLogEventJson(const PanelLogEvent& ev, char* outBuf, size_t bufSize
 
 
 void mqttBuildReportEventJson(const PanelContactIdReport& rep, char* outBuf, size_t bufSize) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
 
   snprintf(outBuf, bufSize,
            "{\"source\":\"alarmreport\",\"account\":\"%s\",\"eventstate\":%d,\"eventcode\":%d,\"partition\":%d,\"target\":%d,\"msg\":\"%s\"}",
@@ -3104,7 +3211,9 @@ void mqttBuildReportEventJson(const PanelContactIdReport& rep, char* outBuf, siz
 
 
 void mqttBuildActionErrorJson(const PanelPendingAction& act, char* outBuf, size_t bufSize) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
 
   const char* actionLabel = (act.action[0] != '\0') ? act.action : "Panel action";
   snprintf(outBuf, bufSize,
@@ -3117,17 +3226,24 @@ void mqttBuildActionErrorJson(const PanelPendingAction& act, char* outBuf, size_
 
 
 int utilAppendZoneFlagArray(char* outBuf, size_t bufSize, int pos, const char* keyName, int flagType) {
-  if (pos < 0 || (size_t)pos >= bufSize) return pos;
+  if (pos < 0 || (size_t)pos >= bufSize) {
+    return pos;
+  }
   pos += snprintf(outBuf + pos, bufSize - pos, "\"%s\":[", keyName);
 
   bool first = true;
   for (int z = 1; z <= MaxZones; z++) {
     const ZoneStatus& zn = currentPanelStatus.zones[z];
     bool match = false;
-    if (flagType == 0) match = zn.isViolated;
-    else if (flagType == 1) match = zn.isBypassed;
-    else if (flagType == 2) match = zn.isStayBypassed;
-    else if (flagType == 3) match = zn.isTampered;
+    if (flagType == 0) {
+      match = zn.isViolated;
+    } else if (flagType == 1) {
+      match = zn.isBypassed;
+    } else if (flagType == 2) {
+      match = zn.isStayBypassed;
+    } else if (flagType == 3) {
+      match = zn.isTampered;
+    }
 
     if (match && (size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos, "%s%d", first ? "" : ",", z);
@@ -3149,19 +3265,25 @@ int utilAppendZoneFlagArray(char* outBuf, size_t bufSize, int pos, const char* k
 // ----------------------------------------------------------------------------
 
 void mqttBuildHassUniqueId(char* outBuf, size_t bufSize, const char* suffix) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
   snprintf(outBuf, bufSize, "%s_%s", hass_node_id, suffix);
 }
 
 
 void mqttBuildHassDiscoveryTopic(char* outBuf, size_t bufSize, const char* component, const char* objectId) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
   snprintf(outBuf, bufSize, "homeassistant/%s/%s/%s/config", component, hass_node_id, objectId);
 }
 
 
 void mqttBuildHassDeviceJson(char* outBuf, size_t bufSize) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
   snprintf(outBuf, bufSize,
            "\"dev\":{\"ids\":[\"%s\"],\"name\":\"%s\",\"mf\":\"IDS\",\"mdl\":\"%s\"}",
            hass_node_id,
@@ -3460,9 +3582,6 @@ void mqttProcessHassDiscovery() {
       mqttPublishHassDiscovery(topicBuf, "", true);
     }
 
-
-
-
     mqttHassDiscoveryStep++;
     return;
   }
@@ -3595,7 +3714,9 @@ void mqttProcessHassDiscovery() {
 // ============================================================================
 
 void utilScramblePin(byte* targetBuffer, int startOffset, const char* rawPin) {
-  if (targetBuffer == NULL || rawPin == NULL) return;
+  if (targetBuffer == NULL || rawPin == NULL) {
+    return;
+  }
 
   char paddedPin[6] = {'0', '0', '0', '0', '0', '0'};
   int rawLen = strlen(rawPin);
@@ -3616,7 +3737,9 @@ void utilScramblePin(byte* targetBuffer, int startOffset, const char* rawPin) {
 
 
 void utilBuildHardwareKey(byte* targetBuffer, int startOffset, const char* serialCode) {
-  if (targetBuffer == NULL || serialCode == NULL) return;
+  if (targetBuffer == NULL || serialCode == NULL) {
+    return;
+  }
 
   byte d[6] = {0, 0, 0, 0, 0, 0};
   int len = strlen(serialCode);
@@ -3634,9 +3757,6 @@ void utilBuildHardwareKey(byte* targetBuffer, int startOffset, const char* seria
   targetBuffer[startOffset + 4] = d[3]; // Output 4 <- Input 3
   targetBuffer[startOffset + 5] = d[0]; // Output 5 <- Input 0
 }
-
-
-
 
 
 int utilDecodeContactIdDigits(const byte* buffer, int offset, int count) {
@@ -3727,7 +3847,9 @@ void utilSetPendingAction(int pgmNum, byte actionCode) {
 
 
 void utilFormatZoneLabel(int zoneNum, char* outBuf, size_t bufSize) {
-  if (outBuf == NULL || bufSize == 0) return;
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
 
   const char* zoneName = (zoneNum >= 1 && zoneNum <= MaxZones) ? currentPanelStatus.zones[zoneNum].zoneName : "";
   if (zoneName[0] != '\0' && (uint8_t)zoneName[0] != 0xFF) {
@@ -3747,7 +3869,9 @@ void utilSynchroniseEspClock() {
 
 
 long utilCalculatePanelClockDriftSeconds(PanelDateTime panelTime) {
-  if (!panelTime.isDateValid || !panelTime.isTimeValid) return -1;
+  if (!panelTime.isDateValid || !panelTime.isTimeValid) {
+    return -1;
+  }
 
   time_t nowSeconds;
   time(&nowSeconds);
@@ -3774,7 +3898,9 @@ long utilCalculatePanelClockDriftSeconds(PanelDateTime panelTime) {
 
 
 void utilLogRawFrame(const char* direction, const byte* frame, int frameSize) {
-  if (frame == NULL || frameSize <= 0 || telnetQuietMode || !telnetActive()) return;
+  if (frame == NULL || frameSize <= 0 || telnetQuietMode || !telnetActive()) {
+    return;
+  }
 
   char line[160];
   int n = snprintf(line, sizeof(line), "%s", direction);
@@ -3785,7 +3911,9 @@ void utilLogRawFrame(const char* direction, const byte* frame, int frameSize) {
 }
 
 void utilSanitizeJsonText(char* text) {
-  if (text == NULL) return;
+  if (text == NULL) {
+    return;
+  }
   for (size_t i = 0; text[i] != '\0'; i++) {
     unsigned char c = (unsigned char)text[i];
     if (c == '"' || c == '\\' || c < 0x20 || c == 0x7F) {
@@ -3871,7 +3999,9 @@ void fromTelnetProcessCommands() {
 
   if (strncmp(rawLine, "raw ", 4) == 0) {
     const char* hexPayload = rawLine + 4;
-    while (*hexPayload == ' ') hexPayload++;
+    while (*hexPayload == ' ') {
+      hexPayload++;
+    }
     if (*hexPayload == '\0') {
       toTelnetClientSendLog("Error: Usage 'raw <hex bytes...>'");
       return;
@@ -4012,7 +4142,9 @@ bool telnetActive() {
 }
 
 void toTelnetClientSendLog(const char* msg) {
-  if (!telnetActive()) return;
+  if (!telnetActive()) {
+    return;
+  }
   telnetClient.println(msg);
 }
 
@@ -4242,7 +4374,10 @@ void utilCliFormatEspTime(char* outBuf, size_t bufSize) {
     return;
   }
   struct tm* t = localtime(&now);
-  if (t == NULL) return;
+  if (t == NULL) {
+    return;
+  }
+
   snprintf(outBuf, bufSize, "%04d-%02d-%02d %02d:%02d:%02d",
            t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
            t->tm_hour, t->tm_min, t->tm_sec);
@@ -4275,11 +4410,15 @@ void toPanelSendRawFrame(const char* hex) {
   while (*hex && n < panelTXBufferSize) {
     char* end;
     long v = strtol(hex, &end, 16);
-    if (end == hex) break;              // not a number: stop
+    if (end == hex) {
+      break;
+    }                          // not a number: stop
     buf[n++] = (byte)v;
     hex = end;
   }
-  if (n > 0) toPanelSendData(buf, n);
+  if (n > 0) {
+    toPanelSendData(buf, n);
+  }
 }
 
 
@@ -4298,7 +4437,9 @@ void toPanelSendRawFrame(const char* hex) {
 
 void utilTrackHeap(unsigned long now) {
   static unsigned long lastHeapCheckMs = 0;
-  if (now - lastHeapCheckMs < 1000) return;
+  if (now - lastHeapCheckMs < 1000) {
+    return;
+  }
   lastHeapCheckMs = now;
 
   CompatMemoryStats m = compatGetMemoryStats();
