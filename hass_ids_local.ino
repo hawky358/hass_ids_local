@@ -2006,7 +2006,7 @@ void fromPanelParseStayProfiles(const byte* buffer, int length, int pageIndex) {
   }
 
   int targetProfileNumber = pageIndex + 1;
-  if (targetProfileNumber < 1 || targetProfileNumber > 4) {
+  if (targetProfileNumber < 1 || targetProfileNumber > MaxStayProfiles) {
     return;
   }
 
@@ -2032,7 +2032,7 @@ void fromPanelParseDiscoverZones(const byte* frame, int length) {
   int rawZoneIndex = frame[PanelRxProtocol::DiscoverZonesFrame::ZoneIndexOffset];
   int targetZoneNumber = rawZoneIndex + 1;
 
-  if (targetZoneNumber < 1 || targetZoneNumber > 64) {
+  if (targetZoneNumber < 1 || targetZoneNumber > MaxZones) {
     return;
   }
 
@@ -2670,7 +2670,7 @@ bool systemProcessCommand(const char* rawCommand) {
   if (strcmp(cmd, "arm") == 0) {
     if (argc < 2) return false;
     int partNum = atoi(argv[1]);
-    if (partNum < 1 || partNum > 8) return false;
+    if (partNum < 1 || partNum > MaxPartitions) return false;
     const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
     toPanelSendArmCommand(partNum, true, false, 1, pinToUse);
     return true;
@@ -2679,7 +2679,7 @@ bool systemProcessCommand(const char* rawCommand) {
   if (strcmp(cmd, "stay") == 0) {
     if (argc < 2) return false;
     int partNum = atoi(argv[1]);
-    if (partNum < 1 || partNum > 8) return false;
+    if (partNum < 1 || partNum > MaxPartitions) return false;
 
     int profileNum = 1;
     const char* pinToUse = armPin;
@@ -2701,7 +2701,7 @@ bool systemProcessCommand(const char* rawCommand) {
   if (strcmp(cmd, "disarm") == 0) {
     if (argc < 2) return false;
     int partNum = atoi(argv[1]);
-    if (partNum < 1 || partNum > 8) return false;
+    if (partNum < 1 || partNum > MaxPartitions) return false;
     const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
     toPanelSendArmCommand(partNum, false, false, 1, pinToUse);
     return true;
@@ -2710,7 +2710,7 @@ bool systemProcessCommand(const char* rawCommand) {
   if (strcmp(cmd, "bypass") == 0 || strcmp(cmd, "unbypass") == 0) {
     if (argc < 2) return false;
     int zoneNum = atoi(argv[1]);
-    if (zoneNum < 1 || zoneNum > 64) return false;
+    if (zoneNum < 1 || zoneNum > MaxZones) return false;
     const char* pinToUse = (argc >= 3) ? argv[2] : armPin;
     bool setBypass = (strcmp(cmd, "bypass") == 0);
     toPanelSendBypassCommand(zoneNum, setBypass, pinToUse);
@@ -2741,7 +2741,7 @@ bool systemProcessCommand(const char* rawCommand) {
   if (strcmp(cmd, "pgm") == 0) {
     if (argc < 3) return false;
     int pgmNum = atoi(argv[1]);
-    if (pgmNum < 1 || pgmNum > 16) return false;
+    if (pgmNum < 1 || pgmNum > MaxPgms) return false;
 
     PgmOutputStatus& pgm = currentPanelStatus.pgms[pgmNum];
 
