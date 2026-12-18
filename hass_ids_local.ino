@@ -1733,6 +1733,13 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       }
 
       PanelContactIdReport cidReport;
+      if (!fromPanelParseDiscoverReport(buffer, length, cidReport)) {
+        toTelnetClientSendLog("fromPANEL: [DR] Warning: Failed to parse report frame, acknowledging to advance queue.");
+        currentSystemState = SystemState::AcknowledgeReport;
+        break;
+      }
+
+
       if (fromPanelParseDiscoverReport(buffer, length, cidReport)) {
         pendingCidReport = cidReport;
         char logLine[128];
@@ -1774,6 +1781,8 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
       PanelLogEvent logEvent;
       
       if (!fromPanelParseDiscoverLog(buffer, length, logEvent)) {
+        toTelnetClientSendLog("fromPANEL: [DL] Warning: Failed to parse log frame, acknowledging to advance queue.");
+        currentSystemState = SystemState::AcknowledgeLog;
         break;
       }
 
