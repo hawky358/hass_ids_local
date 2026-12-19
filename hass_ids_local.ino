@@ -1125,7 +1125,9 @@ void panelEngineManageTimeSync(unsigned long now) {
   currentPanelStatus.panelClock.isTimeValid = false;
   currentPanelStatus.panelClock.isDateValid = false;
   currentSystemState = SystemState::SyncTime;
+  timeQuerySent = false;
   toPanelSendDateSyncQuery();
+  
 }
 
 
@@ -2905,6 +2907,7 @@ void mqttMaintainConnection(unsigned long now) {
   static unsigned long retryDelayMs = mqttReconnectIntervalMs;
 
   if (!mqttClient.connected()) {
+    mqttReady = false;
     if (now - mqttLastReconnectAttemptMs >= retryDelayMs) {
       panelEngineWaitForBusIdle();
       unsigned long t0 = millis();
