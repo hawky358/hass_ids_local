@@ -123,6 +123,7 @@ When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs 
 
 ## License
 Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, hobby, educational and other noncommercial use.
+This license applies to all versions of this project, including earlier commits and tags.
 
 Commercial use requires a separate license. That includes selling devices pre-flashed with this firmware (or modified versions), bundling it into kits, paid installation or integration services, and use as part of a business.
 
