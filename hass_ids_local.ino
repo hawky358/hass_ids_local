@@ -769,6 +769,9 @@ void initWiFiNetwork() {
 
 void initOTAService() {
   ArduinoOTA.setHostname(otaName);
+    if (otaPassword[0] != '\0') {
+    ArduinoOTA.setPassword(otaPassword);
+  }
   ArduinoOTA.begin();
 }
 
