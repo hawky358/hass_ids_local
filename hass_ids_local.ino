@@ -2848,7 +2848,9 @@ bool systemProcessCommand(const char* rawCommand) {
     }
 
     PgmOutputStatus& pgm = currentPanelStatus.pgms[pgmNum];
-
+    if (!pgm.configured) { 
+      return false; 
+    }
     // Home Assistant switch commands: "pgm <n> trigger_on|trigger_off"
     if (strcmp(argv[2], "trigger_on") == 0) {
       if (pgm.isPulse) {
