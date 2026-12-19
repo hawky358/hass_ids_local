@@ -754,7 +754,7 @@ void loop() {
   mqttMaintainConnection(now);
   panelEngineMessageHandler(now);
   mqttProcessHassDiscovery();
-  panelEnginePanelLinkWatchdog(now);
+  panelEnginePanelLinkWatchdog();
   utilTrackHeap(now);
 }
 
@@ -942,8 +942,9 @@ void panelEngineStateWatchdog(unsigned long now) {
 }
 
 
-void panelEnginePanelLinkWatchdog(unsigned long now) {
+void panelEnginePanelLinkWatchdog() {
   static unsigned long lastPanelWatchdogCheckMs = 0;
+  unsigned long now = millis();
 
   if (now - lastPanelWatchdogCheckMs < panelLinkWatchdogCheckIntervalMs) {
     return;
