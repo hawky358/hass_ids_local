@@ -3915,7 +3915,7 @@ void utilSanitizeJsonText(char* text) {
   }
   for (size_t i = 0; text[i] != '\0'; i++) {
     unsigned char c = (unsigned char)text[i];
-    if (c == '"' || c == '\\' || c < 0x20 || c == 0x7F) {
+    if (c == '"' || c == '\\' || c < 0x20 || c == 0x7F || c >= 0x80) {
       text[i] = '_';
     }
   }
