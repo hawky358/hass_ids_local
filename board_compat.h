@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 hawky358 (https://github.com/hawky358)
+// Commercial licensing: see README
+
 #pragma once
 #if defined(ESP8266)
   #include <ESP8266WiFi.h>

@@ -74,7 +74,7 @@ Before compiling, ensure all three project files (`hass_ids_local.ino`, `board_c
 ---
 
 ## Configuration (`secrets.h`)
-1. Copy `secrets_example.h` to `secrets.h`.
+1. Copy `secrets.h.example` to `secrets.h`.
 2. Fill in your Wi-Fi, MQTT broker, and panel settings:
    * **Serial Pins:** `fromPanelPin` and `toPanelPin`
    * **Panel Serial Code:** `panelSerialCode` — must match the 6-digit code programmed in **Installer Location 196**
@@ -109,9 +109,6 @@ When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs 
 ---
 
 
-
-
-
 ## Help
 - If you need help or found bugs, please make use of the github discussions or bug report features. I may assist if time permits.
 [HASS IDS Local Repo](https://github.com/hawky358/hass_ids_local)
@@ -120,12 +117,23 @@ When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs 
 
 ## Requests
 - If you want to request a feature or if you want to add to the repo, please open an issue or discussion first before doing a pull request so we can discuss the plan beforehand.
+- By submitting a contribution, you agree it is licensed under this project's license and that you grant the maintainer the right to relicense it, including under commercial terms.
+
+---
+
+## License
+Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, hobby, educational and other noncommercial use.
+
+Commercial use requires a separate license. That includes selling devices pre-flashed with this firmware (or modified versions), bundling it into kits, paid installation or integration services, and use as part of a business.
+
+This summary is for convenience. If it differs from the LICENSE, the LICENSE governs.
+For commercial licensing, contact: [hasslocal-licensing@hawkweb.net](mailto:hasslocal-licensing@hawkweb.net), or open a [GitHub discussion](https://github.com/hawky358/hass_ids_local/discussions).
 
 ---
 
 ## Disclaimer
-- I am not a programmer/developer/coder/etc. I created local control as a hobby and thought I'd share it so other people can also use it.
-Support, updates, bugfixes, features, etc. will be limited, but I will help where possible and will share anything I develop.
-- This integration is in no way affiliated or endorsed by IDS. 
-    - IDS will not be able to assist with any troubleshooting.
-    - Use at your own risk and always test alarm functions thoroughly after installation.
+- **No warranty, no liability.** This software is provided "as is" under the terms of the [LICENSE](LICENSE). As far as the law allows, I am not liable for any loss or damage arising from its use, including burglary, theft, fire, injury, failure or delay of an alarm, false alarms, panel lockout, or damage to your alarm panel, network, or other hardware.
+- **Not a certified security product.** This is a hobby project and no substitute for professional monitoring. Replacing the HYYP module or modifying your system may void your warranty, monitoring contract, or insurance. Check before you do it.
+- **You are responsible for your installation.** That covers wiring, panel programming, and the security of your network, MQTT broker and any debug features. Test all alarm functions thoroughly after installation and after every update.
+- **Not affiliated with IDS.** IDS, X-Series and HYYP are trademarks of their respective owners, used only to describe compatibility. IDS cannot assist with troubleshooting this project.
+- **Support is best-effort** and comes with no obligation.

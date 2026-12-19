@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 hawky358 (https://github.com/hawky358)
+// Commercial licensing: see README
+
 #include <Arduino.h>
 #include <ArduinoOTA.h>
 #include <PubSubClient.h> 
@@ -2894,10 +2898,6 @@ bool systemProcessCommand(const char* rawCommand) {
 
 void mqttMaintainConnection(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED) {
-    mqttReady = false;
-    return;
-  }
-  if (!mqttEnabled) {
     mqttReady = false;
     return;
   }
