@@ -122,7 +122,7 @@ When `DEBUG_MODE` is enabled, connect via Telnet on port `23` for live bus logs 
 ---
 
 ## License
-Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for personal, hobby, educational and other noncommercial use.
+Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): free for personal, hobby, educational and other noncommercial use.
 This license applies to all versions of this project, including earlier commits and tags.
 
 Commercial use requires a separate license. That includes selling devices pre-flashed with this firmware (or modified versions), bundling it into kits, paid installation or integration services, and use as part of a business.
@@ -133,7 +133,7 @@ For commercial licensing, contact: [hasslocal-licensing@hawkweb.net](mailto:hass
 ---
 
 ## Disclaimer
-- **No warranty, no liability.** This software is provided "as is" under the terms of the [LICENSE](LICENSE). As far as the law allows, I am not liable for any loss or damage arising from its use, including burglary, theft, fire, injury, failure or delay of an alarm, false alarms, panel lockout, or damage to your alarm panel, network, or other hardware.
+- **No warranty, no liability.** This software is provided "as is" under the terms of the [LICENSE](LICENSE.md). As far as the law allows, I am not liable for any loss or damage arising from its use, including burglary, theft, fire, injury, failure or delay of an alarm, false alarms, panel lockout, or damage to your alarm panel, network, or other hardware.
 - **Not a certified security product.** This is a hobby project and no substitute for professional monitoring. Replacing the HYYP module or modifying your system may void your warranty, monitoring contract, or insurance. Check before you do it.
 - **You are responsible for your installation.** That covers wiring, panel programming, and the security of your network, MQTT broker and any debug features. Test all alarm functions thoroughly after installation and after every update.
 - **Not affiliated with IDS.** IDS, X-Series and HYYP are trademarks of their respective owners, used only to describe compatibility. IDS cannot assist with troubleshooting this project.
