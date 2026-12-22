@@ -22,6 +22,7 @@
     WiFi.setSleepMode(WiFiSleepType::WIFI_NONE_SLEEP);
   }
 
+  inline void compatSetWiFiHostname(const char* name) { WiFi.hostname(name); }
 
 #elif defined(ESP32)
   #include <WiFi.h>
@@ -41,6 +42,8 @@
   inline void compatDisableWiFiSleep() {
     WiFi.setSleep(false);
   }
+
+  inline void compatSetWiFiHostname(const char* name) { WiFi.setHostname(name); }
 
 #else
   #error "Unsupported board! Please compile for ESP8266 or ESP32."
