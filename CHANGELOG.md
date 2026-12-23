@@ -2,6 +2,28 @@
 
 All notable changes to **hass_ids_local** are documented in this file.
 
+
+## [v0.2.5]
+
+> **Important Upgrade Notice:** This release updates both **`secrets.h.example`** and **`board_compat.h`**. Before flashing `hass_ids_local.ino`, replace `board_compat.h` with the latest version and add the new `otaPassword` setting to your `secrets.h` (see `secrets.h.example`).
+
+### What's Changed
+
+#### Features & Configuration
+* **Optional Arduino OTA Password:** Added support for `otaPassword` in `secrets.h` (`secrets.h.example`) inside `initOTAService()`, securing over-the-air updates when set while leaving OTA unauthenticated if set to `""`.
+* **Wi-Fi DHCP Hostname:** Configured `initWiFiNetwork()` to register `otaName` (`HYYP_Local`) as the board's DHCP hostname via `compatSetWiFiHostname()` in `board_compat.h` before connecting.
+
+#### Bug Fixes & Stability
+* **Immediate MQTT Disconnect State:** Cleared `mqttReady = false` immediately when `!mqttClient.connected()` in `mqttMaintainConnection()`, ensuring inbound panel logs (`DL`) and reports (`DR`) stop being acknowledged the instant the broker disconnects.
+* **Time Sync State Reset:** Reset `timeQuerySent = false` when starting a new `SystemState::SyncTime` cycle in `panelEngineManageTimeSync()` so a previous watchdog recovery cannot skip the time query.
+* **Link Watchdog Timing Safety:** Updated `panelEnginePanelLinkWatchdog()` to read `millis()` internally instead of relying on the caller's timestamp, preventing unsigned underflow if a serial byte arrives during the same `loop()` pass.
+* **Unconfigured PGM Command Guard:** Added a `!pgm.configured` check in `systemProcessCommand()` so MQTT or Telnet `pgm` commands reject unconfigured outputs before modifying state or queueing bus traffic.
+* **Extended JSON Text Sanitization:** Updated `utilSanitizeJsonText()` to also replace non-ASCII / high-bit bytes (`>= 0x80`) with `_` so uninitialized EEPROM bytes cannot break MQTT JSON payloads.
+
+#### Documentation
+* **README Link Fixes:** Corrected broken links and file references in `README.md`.
+
+
 ---
 
 ## [v0.2.4]
