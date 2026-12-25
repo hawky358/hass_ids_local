@@ -194,6 +194,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte StateDisarmed       = 0x00;
     constexpr byte StateArmedAway      = 0x01;
     constexpr byte StateArmedStay      = 0x02;
+    constexpr byte StateEntryDelay     = 0x04;
   }
 
   namespace ZoneStatusFrame {
@@ -241,6 +242,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte ZoneBypassed             = 0x41;
     constexpr byte PartitionExitDelay       = 0x55;
     constexpr byte ZoneUnbypassed           = 0x57;
+    constexpr byte PartitionEntryDelay      = 0x58;
   }
 
 
@@ -498,6 +500,7 @@ struct PartitionStatus {
   bool isAlarming;
   bool isArmed;
   bool isStayArmed;
+  bool isEntryDelay;
   bool hasZones() const {
     for (int z = 1; z <= MaxZones; z++) {
       if (allocatedZones[z]) {
@@ -677,7 +680,7 @@ PanelPendingAction pendingAction;
 //  Network, MQTT & Telnet Services
 // ----------------------------------------------------------------------------
 
-constexpr char otaName[] = "HYYP_Local";
+constexpr char otaName[] = "IDS_Local";
 WiFiClient espClient;           
 PubSubClient mqttClient(espClient); 
 bool telnetQuietMode = false;
@@ -2166,20 +2169,28 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
       byte armedNibble = (armedByte >> shift) & 0x0F;
       byte alertNibble = (alertByte >> shift) & 0x0F;
 
-      bool newArmed     = false;
-      bool newStayArmed = false;
+      PartitionStatus& targetPartition = currentPanelStatus.partitions[targetPartitionNumber];
+
+      bool newArmed      = false;
+      bool newStayArmed  = false;
+      bool newEntryDelay = false;
+
       if (armedNibble == PanelRxProtocol::DiscoverPanelStatusFrame::StateArmedAway) {
         newArmed     = true;
         newStayArmed = false;
       } else if (armedNibble == PanelRxProtocol::DiscoverPanelStatusFrame::StateArmedStay) {
         newArmed     = true;
         newStayArmed = true;
+      } else if (armedNibble == PanelRxProtocol::DiscoverPanelStatusFrame::StateEntryDelay) {
+        newArmed      = true;
+        newStayArmed  = targetPartition.isStayArmed;
+        newEntryDelay = true;
       }
       bool newAlarming = (alertNibble != 0x00);
 
-      PartitionStatus& targetPartition = currentPanelStatus.partitions[targetPartitionNumber];
       if (targetPartition.isArmed != newArmed ||
           targetPartition.isStayArmed != newStayArmed ||
+          targetPartition.isEntryDelay != newEntryDelay ||
           targetPartition.isAlarming != newAlarming) {
         mqttQuickStatusDirty = true;
       }
@@ -2187,6 +2198,7 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
       targetPartition.partitionNumber = targetPartitionNumber;
       targetPartition.isArmed         = newArmed;
       targetPartition.isStayArmed     = newStayArmed;
+      targetPartition.isEntryDelay    = newEntryDelay;
       targetPartition.isAlarming      = newAlarming;
     }
   }
@@ -2211,6 +2223,7 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
   currentPanelStatus.hasBatteryTrouble = newBatteryTrouble;
   currentPanelStatus.hasTamperTrouble  = newTamperTrouble;
 }
+
 
 
 void fromPanelParseZoneStatus(const byte* frame, int length) {
@@ -2313,6 +2326,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
     }
 
 
+    
     case EventCode::PanelPowerUpReset: { // Panel Powered Up / Reset
       snprintf(outEvent.summary, sizeof(outEvent.summary), "Panel Powered Up / Reset");
       break;
@@ -2327,12 +2341,27 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
         currentPanelStatus.partitions[partNum].isArmed           = false;
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
+        currentPanelStatus.partitions[partNum].isEntryDelay      = false;
         currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         utilRecalculateStayBypassedZones();
       }
       snprintf(outEvent.summary, sizeof(outEvent.summary), "Partition %d Disarmed (Away)", partNum);
       break;
     }
+
+
+    case EventCode::PartitionEntryDelay: {
+      int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
+      int zoneNum = outEvent.eventState + 1;
+      outEvent.partitionNumber = partNum;
+      outEvent.zoneNumber      = zoneNum;
+      char zoneLabel[32];
+      utilFormatZoneLabel(zoneNum, zoneLabel, sizeof(zoneLabel));
+      snprintf(outEvent.summary, sizeof(outEvent.summary),
+               "Partition %d Entry Delay Started - %s", partNum, zoneLabel);
+      break;
+    }
+
 
     case EventCode::PartitionAlarmCanceled: {
       int partNum = utilDecodeLowNibble1Based(outEvent.eventTarget);
@@ -2399,6 +2428,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
         currentPanelStatus.partitions[partNum].isArmed           = false;
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
+        currentPanelStatus.partitions[partNum].isEntryDelay      = false;
         currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         utilRecalculateStayBypassedZones();
       }
@@ -3016,11 +3046,14 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
     const char* stateStr = "disarmed";
     if (part.isAlarming) {
       stateStr = "triggered";
+    } else if (part.isEntryDelay) {
+      stateStr = "entry_delay";
     } else if (part.isStayArmed) {
       stateStr = "armed_stay";
     } else if (part.isArmed) {
       stateStr = "armed_away";
     }
+
 
     if ((size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos,
@@ -3310,7 +3343,8 @@ void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
   snprintf(outBuf, bufSize,
            "{\"name\":\"Partition %d\",\"uniq_id\":\"%s\","
            "\"stat_t\":\"%s\","
-           "\"val_tpl\":\"{%% set s = (value_json.partitions | selectattr('id', 'equalto', %d) | list | first | default({'state':'disarmed'})).state %%}{{ 'armed_home' if s == 'armed_stay' else s }}\","
+           "\"val_tpl\":\"{%% set s = (value_json.partitions | selectattr('id', 'equalto', %d) | list | first | default({'state':'disarmed'})).state %%}"
+           "{{ 'armed_home' if s == 'armed_stay' else ('pending' if s == 'entry_delay' else s) }}\","
            "\"cmd_t\":\"%s\",\"pl_disarm\":\"disarm %d\",\"pl_arm_away\":\"arm %d\",\"pl_arm_home\":\"stay %d 1\","
            "\"code_arm_req\":false,\"code_disarm_req\":false,"
            "\"avty_t\":\"%s\",%s}",
@@ -3318,6 +3352,7 @@ void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
            topic_alarm_status, partNum,
            topic_alarm_commands, partNum, partNum, partNum,
            topic_alarm_avail, devJson);
+
 
 
 }
