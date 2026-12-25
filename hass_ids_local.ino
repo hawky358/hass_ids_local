@@ -194,6 +194,7 @@ namespace PanelRxProtocol { //From panel
     constexpr byte StateDisarmed       = 0x00;
     constexpr byte StateArmedAway      = 0x01;
     constexpr byte StateArmedStay      = 0x02;
+    constexpr byte StateExitDelay      = 0x03;
     constexpr byte StateEntryDelay     = 0x04;
   }
 
@@ -500,6 +501,7 @@ struct PartitionStatus {
   bool isAlarming;
   bool isArmed;
   bool isStayArmed;
+  bool isExitDelay;
   bool isEntryDelay;
   bool hasZones() const {
     for (int z = 1; z <= MaxZones; z++) {
@@ -2173,6 +2175,7 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
 
       bool newArmed      = false;
       bool newStayArmed  = false;
+      bool newExitDelay  = false;
       bool newEntryDelay = false;
 
       if (armedNibble == PanelRxProtocol::DiscoverPanelStatusFrame::StateArmedAway) {
@@ -2181,6 +2184,10 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
       } else if (armedNibble == PanelRxProtocol::DiscoverPanelStatusFrame::StateArmedStay) {
         newArmed     = true;
         newStayArmed = true;
+      } else if (armedNibble == PanelRxProtocol::DiscoverPanelStatusFrame::StateExitDelay) {
+        newArmed     = true;
+        newStayArmed = targetPartition.isStayArmed;
+        newExitDelay = true;
       } else if (armedNibble == PanelRxProtocol::DiscoverPanelStatusFrame::StateEntryDelay) {
         newArmed      = true;
         newStayArmed  = targetPartition.isStayArmed;
@@ -2190,6 +2197,7 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
 
       if (targetPartition.isArmed != newArmed ||
           targetPartition.isStayArmed != newStayArmed ||
+          targetPartition.isExitDelay != newExitDelay ||
           targetPartition.isEntryDelay != newEntryDelay ||
           targetPartition.isAlarming != newAlarming) {
         mqttQuickStatusDirty = true;
@@ -2198,6 +2206,7 @@ void fromPanelParseDiscoverPanelStatus(const byte* frame, int length) {
       targetPartition.partitionNumber = targetPartitionNumber;
       targetPartition.isArmed         = newArmed;
       targetPartition.isStayArmed     = newStayArmed;
+      targetPartition.isExitDelay     = newExitDelay;
       targetPartition.isEntryDelay    = newEntryDelay;
       targetPartition.isAlarming      = newAlarming;
     }
@@ -2342,6 +2351,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
         currentPanelStatus.partitions[partNum].isEntryDelay      = false;
+        currentPanelStatus.partitions[partNum].isExitDelay      = false;
         currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         utilRecalculateStayBypassedZones();
       }
@@ -2429,6 +2439,7 @@ bool fromPanelParseDiscoverLog(const byte* buffer, int length, PanelLogEvent& ou
         currentPanelStatus.partitions[partNum].isStayArmed       = false;
         currentPanelStatus.partitions[partNum].isAlarming        = false;
         currentPanelStatus.partitions[partNum].isEntryDelay      = false;
+        currentPanelStatus.partitions[partNum].isExitDelay       = false;
         currentPanelStatus.partitions[partNum].activeStayProfile = 0;
         utilRecalculateStayBypassedZones();
       }
@@ -3048,6 +3059,8 @@ void mqttBuildQuickStatusJson(char* outBuf, size_t bufSize) {
       stateStr = "triggered";
     } else if (part.isEntryDelay) {
       stateStr = "entry_delay";
+    } else if (part.isExitDelay) {
+      stateStr = "exit_delay";
     } else if (part.isStayArmed) {
       stateStr = "armed_stay";
     } else if (part.isArmed) {
@@ -3344,7 +3357,7 @@ void mqttBuildHassPartitionConfig(int partNum, char* outBuf, size_t bufSize) {
            "{\"name\":\"Partition %d\",\"uniq_id\":\"%s\","
            "\"stat_t\":\"%s\","
            "\"val_tpl\":\"{%% set s = (value_json.partitions | selectattr('id', 'equalto', %d) | list | first | default({'state':'disarmed'})).state %%}"
-           "{{ 'armed_home' if s == 'armed_stay' else ('pending' if s == 'entry_delay' else s) }}\","
+           "{{ 'armed_home' if s == 'armed_stay' else ('arming' if s == 'exit_delay' else ('pending' if s == 'entry_delay' else s)) }}\","
            "\"cmd_t\":\"%s\",\"pl_disarm\":\"disarm %d\",\"pl_arm_away\":\"arm %d\",\"pl_arm_home\":\"stay %d 1\","
            "\"code_arm_req\":false,\"code_disarm_req\":false,"
            "\"avty_t\":\"%s\",%s}",
