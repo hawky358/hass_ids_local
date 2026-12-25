@@ -250,6 +250,7 @@ namespace PanelRxProtocol { //From panel
   namespace DiscoverReportEventCode {
     constexpr uint16_t BurglaryZoneAlarm          = 130; // Unconfirmed
     constexpr uint16_t InteriorBurglaryZoneAlarm  = 132; // Unconfirmed
+    constexpr uint16_t EntryExitBurglaryZoneAlarm = 134;
     constexpr uint16_t PerimeterBurglaryZoneAlarm = 136;
     constexpr uint16_t Tamper                     = 137; // Unconfirmed
     constexpr uint16_t SystemBatteryLowRestore    = 302; // Unconfirmed
@@ -2563,7 +2564,12 @@ bool fromPanelParseDiscoverReport(const byte* buffer, int length, PanelContactId
       break;
     }
 
-
+    case EventCode::EntryExitBurglaryZoneAlarm: {
+      snprintf(outReport.summary, sizeof(outReport.summary),
+               "Partition %d Entry/Exit Burglary %s on Zone %d",
+               outReport.partitionNumber, stateLabel, outReport.userOrZoneNumber);
+      break;
+    }
 
     case EventCode::KeyswitchRemoteArmDisarm: { 
       const char* actionLabel = (outReport.eventState == 3) ? "Armed Away" : "Disarmed";
