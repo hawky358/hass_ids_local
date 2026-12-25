@@ -2,13 +2,21 @@
 
 100% local Home Assistant integration for **IDS X-Series** alarm panels via MQTT Auto-Discovery—no HYYP module, no cloud servers, and no polling delays.
 
-> **HYYP vs. Local:** If you want to use IDS cloud servers and the HYYP app, use the official HYYP module. If you want completely local Home Assistant control, unplug the HYYP module and connect your ESP with this sketch directly to the panel's serial port.
+---
+
+## What is hass_ids_local?
+**hass_ids_local** is a local, offline replacement for the official **IDS HYYP module**, built specifically for **Home Assistant**. Using an  ESP8266 or ESP32 wired directly to the alarm panel's serial port, it exposes your alarm system over local MQTT without relying on IDS cloud servers or third-party apps.
+
+It supports the same core day-to-day control as the HYYP module—arming, disarming, stay profiles, zone bypassing, PGM outputs, and event logs—while running completely on your local network with instant zone state feedback for automations.
+
+> **HYYP vs. Local:** The IDS serial port is a point-to-point connection, so you can only use one at a time. Keep the official HYYP module if you want the HYYP mobile app and IDS cloud services, or unplug it and connect this ESP bridge for 100% local Home Assistant control.
 
 ---
 
+
 ## Features
 * **Partitions (1–8):** Away Arm, Stay Arm (with Stay Profiles 1–4), Disarm, and live alarm/exit-delay state.
-* **Zones (1–64):** Live violation sensors, tamper sensors, and individual zone bypass switches (including automatic Stay Profile bypass reflection).
+* **Zones (1–64):** Instant live PIR/sensor trigger updates (ideal for presence detection and Home Assistant automations), tamper status, and individual zone bypass switches (including automatic Stay Profile bypass reflection).
 * **PGM Outputs (1–16):** Configurable Pulse or Latch switches in Home Assistant.
 * **Event Log & Diagnostics:** Live panel event stream, system trouble sensors (AC, Battery, Siren, Tamper), and serial panel link status.
 * **Arduino OTA:** Over-the-air firmware updates after initial USB flash.
@@ -34,12 +42,12 @@ The IDS X-Series requires a 6-digit serial security code programmed in **Install
 
 
 ### Requirements
-* ESP8266 or ESP32 dev board *(developed and tested on ESP8266; ESP32 support is included via `board_compat.h` and compiles cleanly, though hardware-tested feedback on ESP32 is welcome)*
+* ESP8266 or ESP32 dev board *(developed and tested on ESP8266. ESP32 support is included via `board_compat.h` and compiles cleanly, though hardware-tested feedback on ESP32 is welcome)*
 * **Bidirectional 3.3V ↔ 5V Logic Level Converter (Mandatory)**
-* **Dedicated external 5V / 3.3V power supply for the ESP** (or stepped-down from the panel's `AUX 12V` terminals—**never** power the ESP board from the serial header VREF pin)
+* **Dedicated external 5V / 3.3V power supply for the ESP** (or stepped-down from the panel's `AUX 12V` terminals—**never** power the ESP board from the panel serial header VREF pin)
 
 ### Important Hardware Warnings
-* **Verify Serial Header Pinout & `VREF` with a Multimeter:** Before connecting any wires, verify with a multimeter that your panel's serial header matches the `5V` `VREF` and `GND` pins shown below, as board revisions may vary, but this was based on the HYYP module's connections.
+* **Verify Serial Header Pinout & `VREF` with a Multimeter:** Before connecting any wires, verify with a multimeter that your panel's serial header matches the `5V` `VREF` and `GND` pins shown below, altough unlikely, board revisions may vary. This pinout was  based on the HYYP module's connections which should be identical across all compatible panels.
 * **DO NOT Power the ESP Board from the Serial Header:** The `5V` pin on the IDS serial header is strictly a **logic voltage reference (`VREF`)** for the logic level converter—not a power rail. Attempting to draw ESP/Wi-Fi current from it will brown out or damage the panel's serial interface.
 * **5V TTL Logic Levels:** The IDS X-Series serial header operates at **5V logic**. Connecting a 3.3V ESP GPIO directly without a logic level converter will damage your board.
 * **Standalone Connection Only:** Connect the ESP directly to the panel's serial port **in place of** the HYYP module. Do **not** Y-split or run this in parallel with an active HYYP module (the UART bus is point-to-point and will suffer frame collisions).
@@ -74,12 +82,16 @@ Before compiling, ensure all three project files (`hass_ids_local.ino`, `board_c
 ---
 
 ## Configuration (`secrets.h`)
-1. Copy `secrets.h.example` to `secrets.h`.
-2. Fill in your Wi-Fi, MQTT broker, and panel settings:
-   * **Serial Pins:** `fromPanelPin` and `toPanelPin`
-   * **Panel Serial Code:** `panelSerialCode` — must match the 6-digit code programmed in **Installer Location 196**
-   * **Alarm PIN:** Your user `armPin` (used for arming/disarming partitions)
-   * **PGM Outputs (Optional):** Comma-separated `"number:Name"` or `"number:Name:latch"` list in `userPgmOutputs` (e.g., `"4:Garage Door:pulse, 5:Outside Lights:latch"`). Leave `""` if unused.
+0. See `secrets.h.example` for details 
+1. Copy/Rename `secrets.h.example` to `secrets.h`.
+2. Fill in your network, MQTT, Home Assistant, and panel settings:
+   * **Wi-Fi & OTA:** `wifi_ssid`, `wifi_password`, and an optional `otaPassword` to protect over-the-air firmware updates (leave `""` to disable OTA password authentication).
+   * **Panel Serial Code & Alarm PIN:** `panelSerialCode` (must match the 6-digit code programmed in **Installer Location 196**) and `armPin` (your user PIN for arming, disarming, bypassing, and PGM control).
+   * **MQTT Broker:** `mqtt_server`, `mqtt_port`, `mqtt_user`, and `mqtt_password`.
+   * **Home Assistant Device Naming:** `hass_node_id_suffix` (unique entity/device ID suffix, e.g., `"alarm"`) and `hass_friendly_name_suffix` (display name suffix, e.g., `"home"` → `ids_local_home`).
+   * **PGM Outputs (Optional):** Comma-separated `"number:Name"` or `"number:Name:latch"` list in `userPgmOutputs` (e.g., `"4:Outside Light:latch, 5:Garage:pulse"`). Leave `""` if unused.
+   * **Time & Timezone (NTP):** `ntpServerName` (e.g., `"0.za.pool.ntp.org"`) and `posixTimezone` (e.g., `"SAST-2"`), used to keep the alarm panel's internal clock synchronized.
+   * **Serial Pins:** `fromPanelPin` and `toPanelPin` matching your ESP8266/ESP32 wiring to the logic level converter.
 
 
 ---
