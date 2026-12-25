@@ -3,6 +3,19 @@
 All notable changes to **hass_ids_local** are documented in this file.
 
 
+## [v0.2.6]
+
+> **Important Upgrade Notice:** This release updates the Home Assistant MQTT discovery template for partition `alarm_control_panel` entities to support `arming` (exit delay) and `pending` (entry delay). After flashing, press **Rebuild Entities (Debug)** on the device page in Home Assistant so the updated discovery config is applied.
+
+### What's Changed
+
+#### Features & Protocol
+* **Live Exit Delay & Entry Delay States:** Decoded partition armed nibbles `0x03` (`StateExitDelay`) and `0x04` (`StateEntryDelay`) in `SN` (`DiscoverPanelStatusFrame`), publishing `exit_delay` and `entry_delay` in `alarm_status` JSON (and on `p<n>_status` sensors) while mapping them to `arming` and `pending` on Home Assistant's `alarm_control_panel` entity.
+* **Entry Delay Event Log Decoding (`0x58`):** Added `PartitionEntryDelay` (`0x58`) to `DiscoverLogEventCode` and `fromPanelParseDiscoverLog()` to decode both the partition and triggering entry-delay zone (`"Partition <n> Entry Delay Started - <Zone>"`).
+* **Contact ID Code `134` Support:** Added `EntryExitBurglaryZoneAlarm = 134` to `DiscoverReportEventCode` and `fromPanelParseDiscoverReport()` to format Entry/Exit zone burglary alarms (`"Partition <n> Entry/Exit Burglary <Event/Restore> on Zone <z>"`).
+
+
+
 ## [v0.2.5]
 
 > **Important Upgrade Notice:** This release updates both **`secrets.h.example`** and **`board_compat.h`**. Before flashing `hass_ids_local.ino`, replace `board_compat.h` with the latest version and add the new `otaPassword` setting to your `secrets.h` (see `secrets.h.example`).
