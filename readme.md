@@ -53,21 +53,35 @@ The IDS X-Series requires a 6-digit serial security code programmed in **Install
 * **Standalone Connection Only:** Connect the ESP directly to the panel's serial port **in place of** the HYYP module. Do **not** Y-split or run this in parallel with an active HYYP module (the UART bus is point-to-point and will suffer frame collisions).
 
 
-### Pinout (`IDS X-Series Serial Header` ↔ `LLC` ↔ `ESP`)
+### Pinout (`ESP` ↔ `LLC` ↔ `IDS X-Series Serial Header`)
+
+- The first photo below shows the actual serial header pinout on an **IDS X-Series** board
+ - The second images is an example wiring diagram using the **WeMos D1 Mini (ESP8266)** used during development *(verify GPIO pinouts if you are using a different board)*. 
+ - Follow the pinout table underneath to ensure all connections between your ESP, logic level converter, and panel match.
+
 
 ![IDS X-Series Serial Header Pinout](readmeimages/panel_pinout.jpg)
 
-| Photo Pin # / Wire Colour | IDS Serial Signal | LLC (HV) | LLC (LV) | ESP Pin (Configurable in `secrets.h`) |
+
+
+![Wiring Example](readmeimages/wiring_example.jpg)
+
+| ESP Pin (Configurable in `secrets.h`) | LLC (LV) | LLC (HV) | IDS Serial Signal | Photo Pin # / Wire Colour |
 | :--- | :--- | :--- | :--- | :--- |
-| `#1 / Red` *(VREF only)* | `5V` Logic Reference | `HV` | `LV` | `3.3V` *(supplies `LV` reference only; **DO NOT** connect to ESP `5V`/`VIN`)* |
-| `#2 / —` | *(Unused)* | — | — | — |
-| `#3 / Yellow` | `GND` Common Ground | `GND` | `GND` | `GND` |
-| `#4 / Blue` | `RX` *(Panel In)* | `HV2` | `LV2` | `toPanelPin` |
-| `#5 / Purple` | `TX` *(Panel Out)* | `HV1` | `LV1` | `fromPanelPin` |
+| `3.3V / Red` *(`LV` VREF only)* | `LV` | `HV` | `5V` Logic Reference | `#1 / Red` *(`HV` VREF only)* |
+| — | — | — | *(Unused)* | `#2 / —` |
+| `GND / Yellow` | `GND` | `GND` | `GND` Common Ground | `#3 / Yellow` |
+| `toPanelPin / Blue` | `LV1` | `HV1` | `RX` *(Panel In)* | `#4 / Blue` |
+| `fromPanelPin / Purple` | `LV2` | `HV2` | `TX` *(Panel Out)* | `#5 / Purple` |
+
+
+
 
 > **Notes:**
 > * **Power & `LV` Reference:** Even though `LV` (`3.3V`) may weakly back-feed enough current through the LLC's pull-up resistors to light the ESP's power LED when unplugged, **the ESP must always be powered by its own dedicated external supply**.
+> * **Decoupling Capacitor:** Placing a `≥ 47 µF` electrolytic capacitor across `3.3V` and `GND` near the ESP (as shown in the wiring example) helps absorb Wi-Fi transmit current spikes and prevent brownouts.
 > * **Wire Colour:** `GND` is shown as **Yellow** in the reference photo to match the original IDS HYYP harness wire colour for consistency during testing.
+
 
 
 
