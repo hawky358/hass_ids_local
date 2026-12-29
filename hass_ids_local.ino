@@ -327,6 +327,17 @@ namespace PanelTxProtocol {
     constexpr int PageIndexOffset = 6;
   }
 
+  // Mirrors the zone name read reply. The panel answers 'H' 'A' 0x02 when the name is stored.
+  namespace ZoneNameWriteFrame {
+    constexpr byte MsgType       = 0x57; // 'W' (Write Request)
+    constexpr byte CommandType   = 0x44; // 'D'
+    constexpr byte CommandCode   = 0x5A; // 'Z'
+    constexpr byte PayloadLength = 0x0F; // 2 token bytes + 1 zone index byte + 12 name bytes = 15 payload bytes
+    constexpr int ZoneIndexOffset = 6;
+    constexpr int NameTextOffset  = 7;
+    constexpr int NameTextLen     = 12;  // Space padded, or 0xFF across all 12 bytes for "no name"
+  }
+
   namespace DiscoverLogFrame {
     constexpr byte MsgType       = 0x52; // 'R' (Read Request)
     constexpr byte CommandType   = 0x44; // 'D'
@@ -658,6 +669,9 @@ constexpr unsigned long panelLinkTimeoutMs = 15000;
 byte rxBuffer[panelRXBufferSize];
 int rxIndex = 0;
 unsigned long lastByteReceivedTimeMs = 0;
+unsigned long lastValidFrameTimeMs = 0;   // Last checksum-valid, recognised panel frame (drives panel_link)
+byte lastTxFrame[panelTXBufferSize];
+int  lastTxFrameLength = 0;
 byte globalESPSequence = 0x00;     // Counter loops continuously from 0x00 to 0x0F
 bool waitingForPanelResponse = false; 
 unsigned long lastFrameSentTimeMs = 0;
@@ -678,6 +692,16 @@ PanelLogEvent pendingLogEvent;
 PanelContactIdReport pendingCidReport;
 
 PanelPendingAction pendingAction;
+
+// Zone rename: queued by the "rename" command, carried out from loop()
+int  renameZoneNumber = 0;             // 0 = nothing queued
+char renameZoneText[PanelTxProtocol::ZoneNameWriteFrame::NameTextLen + 1];
+bool captureReplies = false;           // While true, replies go to capturedReply and skip the normal handlers
+byte capturedReply[panelRXBufferSize];
+int  capturedReplyLength = 0;
+constexpr unsigned long capturedReplyTimeoutMs = 500;
+constexpr unsigned long zoneNameWriteTimeoutMs = 1500;
+constexpr unsigned long zoneNameSettleMs       = 300;
 
 
 // ----------------------------------------------------------------------------
@@ -759,6 +783,7 @@ void loop() {
   panelEngineStateMachine(now);
   panelEngineStateWatchdog(now);
   mqttMaintainConnection(now);
+  panelEngineHandleZoneRename();
   panelEngineMessageHandler(now);
   mqttProcessHassDiscovery();
   panelEnginePanelLinkWatchdog();
@@ -766,10 +791,28 @@ void loop() {
 }
 
 
+// Applies the optional static IP from secrets.h. DHCP is used if it is not defined, blank or invalid.
+void initStaticIp() {
+#ifdef WIFI_STATIC_IP
+  IPAddress ip, gateway, subnet, dns;
+  if (!ip.fromString(WIFI_STATIC_IP) ||
+      !gateway.fromString(WIFI_GATEWAY) ||
+      !subnet.fromString(WIFI_SUBNET)) {
+    return;
+  }
+  if (!dns.fromString(WIFI_DNS)) {
+    dns = gateway;
+  }
+  WiFi.config(ip, gateway, subnet, dns);
+#endif
+}
+
+
 void initWiFiNetwork() {
   WiFi.persistent(false);
   compatSetWifiHostnameAndStaMode(otaName);
   compatDisableWiFiSleep();
+  initStaticIp();
   WiFi.begin(wifi_ssid, wifi_password); 
 }
 
@@ -963,11 +1006,11 @@ void panelEnginePanelLinkWatchdog() {
 
   lastPanelLinkWatchdogCheckMs = now;
 
-  if (lastByteReceivedTimeMs == 0) {
+  if (lastValidFrameTimeMs == 0) {
     return;
   }
 
-  bool linkstate = (now - lastByteReceivedTimeMs < panelLinkTimeoutMs);
+  bool linkstate = (now - lastValidFrameTimeMs < panelLinkTimeoutMs);
   if (linkstate == currentPanelStatus.panelLinkUp) {
     return;
   }
@@ -1283,6 +1326,145 @@ void panelEngineWaitForAuth() {
 void panelEngineAdvanceSequence() {
   globalESPSequence = (globalESPSequence + 1) & 0x0F;
 }
+
+// ----------------------------------------------------------------------------
+//  Zone Rename (writes the name into the panel's own memory)
+// ----------------------------------------------------------------------------
+
+bool panelEngineWaitForCapturedReply(unsigned long timeoutMs) {
+  unsigned long start = millis();
+  while (capturedReplyLength == 0 && millis() - start < timeoutMs) {
+    delay(1);
+    panelEngineCheckInboundTraffic(millis());
+  }
+  waitingForPanelResponse = false;
+  return capturedReplyLength > 0;
+}
+
+
+bool panelEngineCapturedReplyIs(PanelResponseType expected) {
+  return capturedReplyLength > 0 &&
+         fromPanelDecodeResponse(capturedReply, capturedReplyLength) == expected;
+}
+
+
+bool panelEngineCaptureAuth() {
+  toPanelSendAuthChallenge();
+  panelEngineWaitForCapturedReply(capturedReplyTimeoutMs);
+  return panelEngineCapturedReplyIs(PanelResponseType::AuthSuccess);
+}
+
+
+// Leaves the zone's name frame in capturedReply. Reads are safe to retry.
+bool panelEngineCaptureZoneName(int zoneNum) {
+  for (int attempt = 0; attempt < 3; attempt++) {
+    if (!panelEngineCaptureAuth()) {
+      continue;
+    }
+    syncBlockPageIndex = zoneNum - 1;
+    toPanelRequestZonePage();
+    syncBlockPageIndex = 0x00;
+    panelEngineWaitForCapturedReply(capturedReplyTimeoutMs);
+    if (panelEngineCapturedReplyIs(PanelResponseType::ZoneData) &&
+        capturedReply[PanelRxProtocol::Common::PayloadLengthOffset] == PanelTxProtocol::ZoneNameWriteFrame::PayloadLength &&
+        capturedReply[PanelRxProtocol::DiscoverZonesFrame::ZoneIndexOffset] == zoneNum - 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+
+bool panelEngineCaptureIsDisarmed() {
+  toPanelSendDiscoverPanelStatus();
+  panelEngineWaitForCapturedReply(capturedReplyTimeoutMs);
+  if (!panelEngineCapturedReplyIs(PanelResponseType::PanelStatus) ||
+      capturedReplyLength < PanelRxProtocol::DiscoverPanelStatusFrame::SystemTrouble2Offset + 1) {
+    return false;
+  }
+  fromPanelParseDiscoverPanelStatus(capturedReply, capturedReplyLength);
+  for (int p = 1; p <= MaxPartitions; p++) {
+    if (currentPanelStatus.partitions[p].isArmed || currentPanelStatus.partitions[p].isAlarming) {
+      return false;
+    }
+  }
+  return true;
+}
+
+
+// Returns NULL on success, or the reason it failed. The write is sent once and never retried.
+const char* panelEngineRenameZone(int zoneNum, const char* newName) {
+  namespace WriteFrame = PanelTxProtocol::ZoneNameWriteFrame;
+
+  byte nameBytes[WriteFrame::NameTextLen];
+  size_t nameLength = strlen(newName);
+  memset(nameBytes, nameLength > 0 ? ' ' : 0xFF, sizeof(nameBytes));
+  memcpy(nameBytes, newName, nameLength);
+
+  if (!panelEngineCaptureZoneName(zoneNum)) {
+    return "Could not read the current name, nothing changed";
+  }
+
+  bool alreadyStored = memcmp(capturedReply + PanelRxProtocol::DiscoverZonesFrame::NameTextOffset,
+                              nameBytes, sizeof(nameBytes)) == 0;
+  if (!alreadyStored) {
+    if (!panelEngineCaptureIsDisarmed()) {
+      return "Disarm the alarm first, nothing changed";
+    }
+    if (!panelEngineCaptureAuth()) {
+      return "Panel login failed, nothing changed";
+    }
+
+    byte txBuffer[panelTXBufferSize];
+    txBuffer[PanelTxProtocol::Common::SofMarkerOffset]     = PanelTxProtocol::Common::SofMarker;
+    txBuffer[PanelTxProtocol::Common::MsgTypeOffset]       = WriteFrame::MsgType;
+    txBuffer[PanelTxProtocol::Common::PayloadLengthOffset] = WriteFrame::PayloadLength;
+    txBuffer[PanelTxProtocol::Common::CommandTypeOffset]   = WriteFrame::CommandType;
+    txBuffer[PanelTxProtocol::Common::CommandCodeOffset]   = WriteFrame::CommandCode;
+    txBuffer[WriteFrame::ZoneIndexOffset]                  = zoneNum - 1;
+    memcpy(txBuffer + WriteFrame::NameTextOffset, nameBytes, sizeof(nameBytes));
+    utilFinaliseFrame(txBuffer);
+    toPanelSendData(txBuffer);
+
+    panelEngineWaitForCapturedReply(zoneNameWriteTimeoutMs);
+    bool accepted = panelEngineCapturedReplyIs(PanelResponseType::ActionSuccess);
+
+    delay(zoneNameSettleMs);
+    if (!panelEngineCaptureZoneName(zoneNum)) {
+      return "Sent, but the name could not be read back";
+    }
+    if (memcmp(capturedReply + PanelRxProtocol::DiscoverZonesFrame::NameTextOffset,
+               nameBytes, sizeof(nameBytes)) != 0) {
+      return accepted ? "The panel did not keep the new name" : "Rejected by panel";
+    }
+  }
+
+  fromPanelParseDiscoverZones(capturedReply, capturedReplyLength);
+  return NULL;
+}
+
+
+void panelEngineHandleZoneRename() {
+  if (renameZoneNumber == 0 || currentSystemState != SystemState::Heartbeat ||
+      waitingForPanelResponse || !zonePageSyncComplete || !currentPanelStatus.panelLinkUp) {
+    return;
+  }
+
+  captureReplies = true;
+  const char* error = panelEngineRenameZone(renameZoneNumber, renameZoneText);
+  captureReplies = false;
+  waitingForPanelResponse = false;
+
+  if (error != NULL) {
+    utilSetRenameError(renameZoneNumber, error);
+  } else {
+    mqttHassDiscoveryDirty = true;   // Entity names follow the panel
+    mqttHassDiscoveryStep  = 0;
+  }
+  mqttDetailStatusDirty = true;
+  renameZoneNumber = 0;
+}
+
 
 // ============================================================================
 //  6. OUTBOUND FRAME BUILDERS (ESP -> PANEL)
@@ -1645,9 +1827,12 @@ void toPanelSendData(byte* txBuffer, int finalFrameSize) {
   }
 
   panelEngineWaitForBusIdle();
+  capturedReplyLength = 0;   // Drop any late reply to an earlier frame
 
   utilLogRawFrame("--> toPANEL: ", txBuffer, finalFrameSize);
 
+  memcpy(lastTxFrame, txBuffer, finalFrameSize);
+  lastTxFrameLength = finalFrameSize;
   panelBusSerial.write(txBuffer, finalFrameSize);
 
   waitingForPanelResponse = true;
@@ -1683,8 +1868,26 @@ int fromPanelReceiveData(byte* temporaryBuffer, int maxBufferSize) {
   if (!utilIsIncomingFrameValid(buffer, length)) {
     return;
   }
+  if (utilIsEchoOfLastTx(buffer, length)) {
+    return;   // Keep waiting for the real reply
+  }
+
+  if (captureReplies) {
+    memcpy(capturedReply, buffer, length);
+    capturedReplyLength = length;
+    waitingForPanelResponse = false;
+    lastValidFrameTimeMs = millis();
+    return;
+  }
+
   PanelResponseType responseType = fromPanelDecodeResponse(buffer, length);
   waitingForPanelResponse = false;
+
+  // Only recognised panel frames count as a live link, not line noise.
+  if (responseType != PanelResponseType::UnknownResponse) {
+    lastValidFrameTimeMs = millis();
+  }
+
   switch (responseType) {
 
     case PanelResponseType::DiscoverInit: {
@@ -2771,6 +2974,21 @@ int utilCalculateFrameSize(const byte* frame) {
 
 
 
+// Read requests share the same header and checksum format as the panel's replies, so if our TX
+// is coupled back into RX (e.g. through a logic level converter with no panel attached) the echo
+// would be accepted as a genuine reply. Handshake ('H') frames are excluded because the panel may
+// legitimately answer with an identical acknowledgement.
+bool utilIsEchoOfLastTx(const byte* frame, int total) {
+  if (frame == NULL || lastTxFrameLength == 0 || total != lastTxFrameLength) {
+    return false;
+  }
+  if (frame[PanelRxProtocol::Common::MsgTypeOffset] == PanelTxProtocol::ReportAckFrame::MsgType) {
+    return false;
+  }
+  return memcmp(frame, lastTxFrame, total) == 0;
+}
+
+
 bool utilIsIncomingFrameValid(const byte* frame, int total) {
   if (frame == NULL) {
     return false;
@@ -2816,6 +3034,25 @@ bool systemProcessCommand(const char* rawCommand) {
 
   if (strcmp(cmd, "resync") == 0) {
     resyncRequested = true;
+    return true;
+  }
+
+  // "rename <zone> <name>": the name may contain spaces. No name clears it.
+  if (strcmp(cmd, "rename") == 0) {
+    int zoneNum = (argc >= 2) ? atoi(argv[1]) : 0;
+    if (!utilIsZoneConfigured(zoneNum) || renameZoneNumber != 0) {
+      return false;
+    }
+    const char* name = rawCommand + (argv[1] - scratch) + strlen(argv[1]);
+    while (*name == ' ' || *name == '\t') {
+      name++;
+    }
+    if (!utilIsZoneNameValid(name)) {
+      utilSetRenameError(zoneNum, "Use up to 12 plain letters, numbers and symbols");
+      return false;
+    }
+    strlcpy(renameZoneText, name, sizeof(renameZoneText));
+    renameZoneNumber = zoneNum;
     return true;
   }
 
@@ -3176,17 +3413,19 @@ void mqttBuildDetailsJson(char* outBuf, size_t bufSize) {
 
   bool firstZone = true;
   for (int z = 1; z <= MaxZones; z++) {
-    const ZoneStatus& zn = currentPanelStatus.zones[z];
-    if (zn.zoneName[0] == '\0' || (uint8_t)zn.zoneName[0] == 0xFF) {
+    if (!utilIsZoneConfigured(z)) {
       continue;
     }
+
+    char zoneName[PanelRxProtocol::DiscoverZonesFrame::NameTextLen + 1];
+    utilGetZoneDisplayName(z, zoneName, sizeof(zoneName));
 
     if ((size_t)pos < bufSize) {
       pos += snprintf(outBuf + pos, bufSize - pos,
                       "%s{\"id\":%d,\"name\":\"%s\"}",
                       firstZone ? "" : ",",
                       z,
-                      zn.zoneName);
+                      zoneName);
       firstZone = false;
     }
   }
@@ -3477,6 +3716,30 @@ void mqttBuildHassZoneBypassConfig(int zoneNum, const char* zoneName, char* outB
 }
 
 
+void mqttBuildHassZoneNameConfig(int zoneNum, char* outBuf, size_t bufSize) {
+  char uniqId[64];
+  char objId[24];
+  char devJson[192];
+  char availJson[256];
+
+  snprintf(objId, sizeof(objId), "z%d_name", zoneNum);
+  mqttBuildHassUniqueId(uniqId, sizeof(uniqId), objId);
+  mqttBuildHassDeviceJson(devJson, sizeof(devJson));
+  mqttBuildHassPanelAvailabilityJson(availJson, sizeof(availJson));
+
+  snprintf(outBuf, bufSize,
+           "{\"name\":\"Zone %d Name\",\"uniq_id\":\"%s\","
+           "\"stat_t\":\"%s\",\"val_tpl\":\"{{ value_json.zones | selectattr('id','eq',%d) | map(attribute='name') | first | default('') }}\","
+           "\"cmd_t\":\"%s\",\"cmd_tpl\":\"rename %d {{ value }}\","
+           "\"min\":0,\"max\":%d,\"ent_cat\":\"config\",\"icon\":\"mdi:rename-box\",%s,%s}",
+           zoneNum, uniqId,
+           topic_alarm_details, zoneNum,
+           topic_alarm_commands, zoneNum,
+           PanelTxProtocol::ZoneNameWriteFrame::NameTextLen,
+           availJson, devJson);
+}
+
+
 void mqttBuildHassPartitionStatusConfig(int partNum, char* outBuf, size_t bufSize) {
   char uniqId[64];
   char objId[24];
@@ -3703,13 +3966,14 @@ void mqttProcessHassDiscovery() {
   // Steps 8..71: Zones 1..64 (Violated binary_sensor + Bypass switch, or empty "" to clear unused)
   if (mqttHassDiscoveryStep < 72) {
     int z = (mqttHassDiscoveryStep - 8) + 1;
-    const ZoneStatus& zn = currentPanelStatus.zones[z];
-    bool isConfigured = (zn.zoneName[0] != '\0' && (uint8_t)zn.zoneName[0] != 0xFF);
+    bool isConfigured = utilIsZoneConfigured(z);
+    char zoneName[PanelRxProtocol::DiscoverZonesFrame::NameTextLen + 1];
+    utilGetZoneDisplayName(z, zoneName, sizeof(zoneName));
 
     snprintf(objId, sizeof(objId), "z%d", z);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "binary_sensor", objId);
     if (isConfigured) {
-      mqttBuildHassZoneSensorConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttBuildHassZoneSensorConfig(z, zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
       mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
     } else {
       mqttPublishHassDiscovery(topicBuf, "", true);
@@ -3718,7 +3982,16 @@ void mqttProcessHassDiscovery() {
     snprintf(objId, sizeof(objId), "z%d_byp", z);
     mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "switch", objId);
     if (isConfigured) {
-      mqttBuildHassZoneBypassConfig(z, zn.zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttBuildHassZoneBypassConfig(z, zoneName, mqttJsonBuf, sizeof(mqttJsonBuf));
+      mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
+    } else {
+      mqttPublishHassDiscovery(topicBuf, "", true);
+    }
+
+    snprintf(objId, sizeof(objId), "z%d_name", z);
+    mqttBuildHassDiscoveryTopic(topicBuf, sizeof(topicBuf), "text", objId);
+    if (isConfigured) {
+      mqttBuildHassZoneNameConfig(z, mqttJsonBuf, sizeof(mqttJsonBuf));
       mqttPublishHassDiscovery(topicBuf, mqttJsonBuf, true);
     } else {
       mqttPublishHassDiscovery(topicBuf, "", true);
@@ -3957,6 +4230,66 @@ void utilSetPendingAction(int pgmNum, byte actionCode) {
 
   snprintf(pendingAction.action, sizeof(pendingAction.action),
            "%s PGM %d", actionLabel, pgmNum);
+}
+
+
+void utilSetRenameError(int zoneNum, const char* error) {
+  snprintf(pendingAction.action, sizeof(pendingAction.action), "Rename Zone %d", zoneNum);
+  strlcpy(pendingAction.error, error, sizeof(pendingAction.error));
+}
+
+
+// Plain ASCII only. Quotes and backslashes are left out because names are published as JSON.
+bool utilIsZoneNameValid(const char* name) {
+  if (name == NULL || strlen(name) > (size_t)PanelTxProtocol::ZoneNameWriteFrame::NameTextLen) {
+    return false;
+  }
+  for (const char* c = name; *c != '\0'; c++) {
+    if (*c < 0x20 || *c > 0x7E || *c == '"' || *c == '\\') {
+      return false;
+    }
+  }
+  return true;
+}
+
+
+bool utilIsZoneNamed(int zoneNum) {
+  if (zoneNum < 1 || zoneNum > MaxZones) {
+    return false;
+  }
+  const char* name = currentPanelStatus.zones[zoneNum].zoneName;
+  return name[0] != '\0' && (uint8_t)name[0] != 0xFF;
+}
+
+
+// A zone is in use if it has a name on the panel or is allocated to any partition.
+// Panels set up through the HYYP app can have working zones with no name in panel memory.
+bool utilIsZoneConfigured(int zoneNum) {
+  if (zoneNum < 1 || zoneNum > MaxZones) {
+    return false;
+  }
+  if (utilIsZoneNamed(zoneNum)) {
+    return true;
+  }
+  for (int p = 1; p <= MaxPartitions; p++) {
+    if (currentPanelStatus.partitions[p].allocatedZones[zoneNum]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+
+// Panel zone name, or "Zone <n>" when the panel has no name stored.
+void utilGetZoneDisplayName(int zoneNum, char* outBuf, size_t bufSize) {
+  if (outBuf == NULL || bufSize == 0) {
+    return;
+  }
+  if (utilIsZoneNamed(zoneNum)) {
+    strlcpy(outBuf, currentPanelStatus.zones[zoneNum].zoneName, bufSize);
+  } else {
+    snprintf(outBuf, bufSize, "Zone %d", zoneNum);
+  }
 }
 
 

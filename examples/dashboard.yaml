@@ -1,0 +1,440 @@
+# Example Home Assistant dashboard for hass_ids_local. Built-in cards only.
+#
+# How to use it:
+#   1. Settings > Dashboards > Add dashboard > New dashboard from scratch, then open it.
+#   2. Edit (pencil) > three dots > Raw configuration editor. Replace everything with this file.
+#   3. Replace "ids_local_home_" if you use a different hass_friendly_name_suffix.
+#   4. The examples below are zones 1 to 4 with no name on the panel. Entity IDs follow the name a
+#      zone had when it was first discovered, so "KITCHEN" is binary_sensor.ids_local_home_kitchen.
+#      Copy the pair of tiles for each zone you have, and the matching line on the Names tab.
+#
+# Anyone who can open this dashboard can disarm the alarm without a PIN.
+# Bypassing a zone does not ask for confirmation.
+
+views:
+  - title: Alarm
+    path: alarm
+    icon: mdi:shield-home
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Alarm
+            icon: mdi:shield-home
+          - type: tile
+            entity: sensor.ids_local_home_partition_1_status
+            name: Status
+            icon: mdi:shield-home
+            grid_options:
+              columns: 12
+              rows: 1
+          # Lists every zone automatically, so this card needs no changes when you add zones.
+          - type: markdown
+            grid_options:
+              columns: 12
+            content: |
+              {% set prefix = 'ids_local_home_' %}
+              {% set ns = namespace(open=[], byp=[]) %}
+              {% for s in states.switch if s.object_id.startswith(prefix) and s.object_id.endswith('_bypass') %}
+              {% set zone = s.object_id[:-7] %}
+              {% set name = zone[prefix | length:] | replace('_', ' ') | title %}
+              {% if is_state('binary_sensor.' ~ zone, 'on') %}{% set ns.open = ns.open + [name] %}{% endif %}
+              {% if s.state == 'on' %}{% set ns.byp = ns.byp + [name] %}{% endif %}
+              {% endfor %}
+              {% if not is_state('binary_sensor.' ~ prefix ~ 'panel_link', 'on') %}
+              **Not connected to the alarm panel. The status here may be wrong.**
+              {% endif %}
+
+              **Open now:** {{ ns.open | join(', ') or 'None' }}
+
+              **Bypassed:** {{ ns.byp | join(', ') or 'None' }}
+          - type: tile
+            entity: button.ids_local_home_partition_1_arm_away
+            name: Arm All
+            icon: mdi:shield-lock
+            color: red
+            hide_state: true
+            vertical: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.ids_local_home_partition_1_arm_away
+              confirmation:
+                text: Arm the whole alarm?
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.ids_local_home_partition_1_arm_away
+              confirmation:
+                text: Arm the whole alarm?
+            grid_options:
+              columns: 6
+              rows: 2
+          - type: tile
+            entity: alarm_control_panel.ids_local_home_partition_1
+            name: Disarm
+            icon: mdi:shield-off
+            color: green
+            hide_state: true
+            vertical: true
+            tap_action:
+              action: perform-action
+              perform_action: alarm_control_panel.alarm_disarm
+              target:
+                entity_id: alarm_control_panel.ids_local_home_partition_1
+              confirmation:
+                text: Disarm the alarm?
+            icon_tap_action:
+              action: perform-action
+              perform_action: alarm_control_panel.alarm_disarm
+              target:
+                entity_id: alarm_control_panel.ids_local_home_partition_1
+              confirmation:
+                text: Disarm the alarm?
+            grid_options:
+              columns: 6
+              rows: 2
+          - type: tile
+            entity: button.ids_local_home_partition_1_stay_profile_1
+            name: Stay 1
+            icon: mdi:shield-moon
+            color: indigo
+            hide_state: true
+            vertical: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.ids_local_home_partition_1_stay_profile_1
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.ids_local_home_partition_1_stay_profile_1
+            grid_options:
+              columns: 6
+              rows: 2
+          - type: tile
+            entity: button.ids_local_home_partition_1_stay_profile_2
+            name: Stay 2
+            icon: mdi:shield-home
+            color: orange
+            hide_state: true
+            vertical: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.ids_local_home_partition_1_stay_profile_2
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.ids_local_home_partition_1_stay_profile_2
+            grid_options:
+              columns: 6
+              rows: 2
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Zones
+            icon: mdi:motion-sensor
+          - type: markdown
+            text_only: true
+            grid_options:
+              columns: 12
+            content: |-
+              Tap a zone to bypass it, and tap again to undo.
+
+              **Red** = open or movement. **Amber shield** = bypassed.
+          # Zone 1: the first tile shows normally, the second replaces it while bypassed.
+          - type: tile
+            entity: binary_sensor.ids_local_home_zone_1
+            name: Zone 1
+            icon: mdi:motion-sensor
+            color: red
+            state_content: last_changed
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_1_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_1_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_1_bypass
+                state_not: 'on'
+          - type: tile
+            entity: switch.ids_local_home_zone_1_bypass
+            name: Zone 1
+            icon: mdi:shield-off
+            color: amber
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_1_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_1_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_1_bypass
+                state: 'on'
+          # Zone 2: the first tile shows normally, the second replaces it while bypassed.
+          - type: tile
+            entity: binary_sensor.ids_local_home_zone_2
+            name: Zone 2
+            icon: mdi:motion-sensor
+            color: red
+            state_content: last_changed
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_2_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_2_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_2_bypass
+                state_not: 'on'
+          - type: tile
+            entity: switch.ids_local_home_zone_2_bypass
+            name: Zone 2
+            icon: mdi:shield-off
+            color: amber
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_2_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_2_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_2_bypass
+                state: 'on'
+          # Zone 3: the first tile shows normally, the second replaces it while bypassed.
+          - type: tile
+            entity: binary_sensor.ids_local_home_zone_3
+            name: Zone 3
+            icon: mdi:motion-sensor
+            color: red
+            state_content: last_changed
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_3_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_3_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_3_bypass
+                state_not: 'on'
+          - type: tile
+            entity: switch.ids_local_home_zone_3_bypass
+            name: Zone 3
+            icon: mdi:shield-off
+            color: amber
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_3_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_3_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_3_bypass
+                state: 'on'
+          # Zone 4: the first tile shows normally, the second replaces it while bypassed.
+          - type: tile
+            entity: binary_sensor.ids_local_home_zone_4
+            name: Zone 4
+            icon: mdi:motion-sensor
+            color: red
+            state_content: last_changed
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_4_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_on
+              target:
+                entity_id: switch.ids_local_home_zone_4_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_4_bypass
+                state_not: 'on'
+          - type: tile
+            entity: switch.ids_local_home_zone_4_bypass
+            name: Zone 4
+            icon: mdi:shield-off
+            color: amber
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_4_bypass
+            icon_tap_action:
+              action: perform-action
+              perform_action: switch.turn_off
+              target:
+                entity_id: switch.ids_local_home_zone_4_bypass
+            hold_action:
+              action: more-info
+            grid_options:
+              columns: 6
+              rows: 1
+            visibility:
+              - condition: state
+                entity: switch.ids_local_home_zone_4_bypass
+                state: 'on'
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: System
+            icon: mdi:cog
+          - type: tile
+            entity: sensor.ids_local_home_last_event
+            name: Last event
+            grid_options:
+              columns: 12
+              rows: 1
+          - type: tile
+            entity: binary_sensor.ids_local_home_panel_link
+            name: Panel link
+            color: green
+            grid_options:
+              columns: 6
+              rows: 1
+          - type: tile
+            entity: binary_sensor.ids_local_home_ac_trouble
+            name: Mains power
+            color: red
+            grid_options:
+              columns: 6
+              rows: 1
+          - type: tile
+            entity: binary_sensor.ids_local_home_battery_trouble
+            name: Battery
+            color: red
+            grid_options:
+              columns: 6
+              rows: 1
+          - type: tile
+            entity: binary_sensor.ids_local_home_siren_trouble
+            name: Siren
+            color: red
+            grid_options:
+              columns: 6
+              rows: 1
+          - type: tile
+            entity: binary_sensor.ids_local_home_tamper_trouble
+            name: Tamper
+            color: red
+            grid_options:
+              columns: 6
+              rows: 1
+
+  - title: Names
+    path: names
+    icon: mdi:rename-box
+    type: sections
+    max_columns: 1
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Zone names
+            icon: mdi:rename-box
+          - type: markdown
+            text_only: true
+            grid_options:
+              columns: 12
+            content: Type a name (up to 12 characters) and press Enter. The alarm must be disarmed.
+          - type: entities
+            grid_options:
+              columns: 12
+            entities:
+              - entity: text.ids_local_home_zone_1_name
+                name: Zone 1
+              - entity: text.ids_local_home_zone_2_name
+                name: Zone 2
+              - entity: text.ids_local_home_zone_3_name
+                name: Zone 3
+              - entity: text.ids_local_home_zone_4_name
+                name: Zone 4
+          - type: tile
+            entity: sensor.ids_local_home_last_event
+            name: Last event (shows any rename error)
+            grid_options:
+              columns: 12
+              rows: 1
